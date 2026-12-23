@@ -6,7 +6,6 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.ToggleAction
-import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.ui.popup.JBPopupFactory
@@ -21,19 +20,25 @@ import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.SearchFieldWithExtension
 import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
 import `in`.kkkev.jjidea.JujutsuBundle
 import `in`.kkkev.jjidea.actions.BackgroundActionGroup
 import `in`.kkkev.jjidea.jj.Expression
 import `in`.kkkev.jjidea.jj.JujutsuRepository
 import `in`.kkkev.jjidea.jj.logSearchRevset
 import `in`.kkkev.jjidea.ui.log.LogFilterMatcher
+import java.awt.BasicStroke
 import java.awt.BorderLayout
 import java.awt.CardLayout
 import java.awt.Component
 import java.awt.Cursor
 import java.awt.Dimension
+import java.awt.Graphics
+import java.awt.Graphics2D
 import java.awt.Insets
+import java.awt.KeyboardFocusManager
 import java.awt.Point
+import java.awt.RenderingHints
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
 import java.awt.event.FocusAdapter
@@ -42,9 +47,11 @@ import java.awt.event.KeyAdapter
 import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import java.beans.PropertyChangeListener
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.JTextField
+import javax.swing.SwingUtilities
 import javax.swing.event.DocumentEvent
 import kotlin.reflect.KMutableProperty1
 
@@ -270,27 +277,6 @@ class LogSearchField(
                 }
             )
             updateChip()
-            // The search box pops out into the wide popup the chip uses, so what's typed has room to be read.
-            if (revsetModeAvailable) {
-                input.onActivated {
-                    // Deferred so the press/focus event finishes on the inline editor before it is
-                    // reparented into the popup; the second event of a click then sees popup != null.
-                    ApplicationManager.getApplication().invokeLater {
-                        if (shouldPopOut(
-                                collapsed,
-                                popup != null,
-                                isShowing,
-                                System.nanoTime(),
-                                popOutSuppressedUntil,
-                                field.width,
-                                JBUI.scale(POPUP_WIDTH)
-                            )
-                        ) {
-                            popOut()
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -559,11 +545,79 @@ private class RevsetInput(
     historyKey: String?,
     popupAnchor: () -> Component?
 ) : SearchInput {
-    val revsetField = RevsetTextField(project, repos, historyKey, popupAnchor = popupAnchor).apply {
+    val revsetField = RevsetTextField(
+        project,
+        repos,
+        historyKey,
+        popupAnchor = popupAnchor,
+        showInnerBorder = false
+    ).apply {
         highlightingEnabled = false
+        isOpaque = false
         sizeToColumns(SEARCH_COLUMNS)
     }
-    private val wrapper = JPanel(BorderLayout())
+
+    private var hasError = false
+    private var focusedWithin = false
+
+    private val wrapper = object : JPanel(BorderLayout()) {
+        private val focusListener = PropertyChangeListener { e ->
+            val owner = e.newValue as? Component
+            val inside = owner != null && SwingUtilities.isDescendingFrom(owner, this)
+            if (inside != focusedWithin) {
+                focusedWithin = inside
+                repaint()
+            }
+        }
+
+        init {
+            isOpaque = false
+            border = JBUI.Borders.empty(JBUI.scale(2), JBUI.scale(4))
+        }
+
+        override fun addNotify() {
+            super.addNotify()
+            KeyboardFocusManager.getCurrentKeyboardFocusManager().addPropertyChangeListener("focusOwner", focusListener)
+            val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
+            focusedWithin = owner != null && SwingUtilities.isDescendingFrom(owner, this)
+        }
+
+        override fun removeNotify() {
+            KeyboardFocusManager.getCurrentKeyboardFocusManager()
+                .removePropertyChangeListener("focusOwner", focusListener)
+            super.removeNotify()
+        }
+
+        override fun paintComponent(g: Graphics) {
+            val g2 = g.create() as Graphics2D
+            try {
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+                g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
+                val arc = JBUI.scale(6).toFloat()
+                val pad = JBUI.scale(1)
+                val x = pad
+                val y = pad
+                val w = width - pad * 2
+                val h = height - pad * 2
+                if (w > 2 && h > 2) {
+                    g2.color = UIUtil.getTextFieldBackground()
+                    g2.fillRoundRect(x, y, w, h, arc.toInt(), arc.toInt())
+                    val ringColor = when {
+                        hasError -> JBUI.CurrentTheme.Focus.errorColor(focusedWithin)
+                        focusedWithin -> JBUI.CurrentTheme.Focus.focusColor()
+                        else -> JBColor(0xC4C4C4, 0x3D3F43)
+                    }
+                    val strokeWidth = if (focusedWithin || hasError) JBUI.scale(2).toFloat() else 1f
+                    g2.color = ringColor
+                    g2.stroke = BasicStroke(strokeWidth)
+                    g2.drawRoundRect(x, y, w - 1, h - 1, arc.toInt(), arc.toInt())
+                }
+            } finally {
+                g2.dispose()
+            }
+            super.paintComponent(g)
+        }
+    }
 
     override var text: String
         get() = revsetField.text
@@ -584,6 +638,7 @@ private class RevsetInput(
         }
 
     override fun wrap(toolbar: JComponent): JComponent = wrapper.apply {
+        toolbar.isOpaque = false
         add(revsetField, BorderLayout.CENTER)
         add(toolbar, BorderLayout.EAST)
     }
@@ -606,7 +661,6 @@ private class RevsetInput(
                 override fun focusGained(e: FocusEvent) = listener()
             }
         )
-        // Clicking the box while it already has focus (e.g. after Esc closed the popup) pops it out again.
         revsetField.editorField.addMouseListener(
             object : MouseAdapter() {
                 override fun mousePressed(e: MouseEvent) = listener()
@@ -621,8 +675,12 @@ private class RevsetInput(
         revsetField.onDown = { listener(1) }
     }
 
-    // The editor's own border is the only decoration: blue while focused, red on error.
-    override fun setError(message: String?, position: Pair<Int, Int>?) = revsetField.setError(message, position)
+    // Unified rounded outer border on [wrapper] paints focus (blue) and error (red) rings around the whole box.
+    override fun setError(message: String?, position: Pair<Int, Int>?) {
+        hasError = message != null
+        revsetField.setError(message, position, showOutline = false)
+        wrapper.repaint()
+    }
 }
 
 /** Preferred width of the log's search box, in characters; it shrinks (and collapses to a chip) below that. */

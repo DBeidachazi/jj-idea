@@ -104,7 +104,8 @@ class RevsetTextField(
     multiline: Boolean = false,
     placeholder: String? = null,
     initialText: String = "",
-    private val popupAnchor: () -> Component? = { null }
+    private val popupAnchor: () -> Component? = { null },
+    private val showInnerBorder: Boolean = true
 ) : JPanel(BorderLayout()) {
     /** Called on Enter when no completion popup is showing. Not used by a multiline field. */
     var onEnter: (() -> Unit)? = null
@@ -156,14 +157,34 @@ class RevsetTextField(
         TextFieldWithCompletion(project, completionProvider, initialText, !multiline, true, false) {
         // The platform only gives a one-line editor the border that paints the error outline; a multiline
         // field would be left with a plain border that never shows [setError]'s outline.
-        override fun updateBorder(editor: EditorEx) = setupBorder(editor)
+        // When embedded inside LogSearchField's unified rounded box (showInnerBorder = false), leave
+        // the inner editor borderless so focus/error rings wrap the entire outer search box.
+        override fun updateBorder(editor: EditorEx) {
+            if (showInnerBorder) {
+                setupBorder(editor)
+            } else {
+                editor.setBorder(JBUI.Borders.empty(0, 2))
+            }
+        }
     }.apply {
+        if (!showInnerBorder) {
+            isOpaque = false
+            border = JBUI.Borders.empty()
+        }
         placeholder?.let { setPlaceholder(it) }
         setFontInheritedFromLAF(true)
         addSettingsProvider { editor ->
             editorEx = editor
             applyHighlighter()
             editor.settings.isShowIntentionBulb = false
+            if (!showInnerBorder) {
+                editor.isViewer = false
+                editor.component.isOpaque = false
+                editor.contentComponent.isOpaque = false
+                editor.scrollPane.isOpaque = false
+                editor.scrollPane.viewport.isOpaque = false
+                editor.scrollPane.border = JBUI.Borders.empty()
+            }
             installKeys(editor, multiline)
         }
         addDocumentListener(
@@ -220,7 +241,22 @@ class RevsetTextField(
 
     init {
         if (historyKey != null) add(historyButton, BorderLayout.WEST)
-        add(editorField, BorderLayout.CENTER)
+        if (!showInnerBorder && !multiline) {
+            val centered = JPanel(java.awt.GridBagLayout()).apply {
+                isOpaque = false
+                add(
+                    editorField,
+                    java.awt.GridBagConstraints().apply {
+                        fill = java.awt.GridBagConstraints.HORIZONTAL
+                        weightx = 1.0
+                        anchor = java.awt.GridBagConstraints.CENTER
+                    }
+                )
+            }
+            add(centered, BorderLayout.CENTER)
+        } else {
+            add(editorField, BorderLayout.CENTER)
+        }
         add(clearButton, BorderLayout.EAST)
         updateClearButton()
         sizeToColumns(DEFAULT_COLUMNS, if (multiline) DEFAULT_ROWS else 1)
@@ -242,7 +278,8 @@ class RevsetTextField(
         val metrics = editorField.getFontMetrics(editorField.font)
         val width = columns * metrics.charWidth('m')
         // An explicit height: before its editor exists the field would otherwise be sized to almost nothing.
-        editorField.preferredSize = Dimension(width, rows * metrics.height + JBUI.scale(12))
+        val verticalPad = if (!showInnerBorder && rows == 1) JBUI.scale(2) else JBUI.scale(12)
+        editorField.preferredSize = Dimension(width, rows * metrics.height + verticalPad)
     }
 
     fun setPlaceholder(text: String) {
