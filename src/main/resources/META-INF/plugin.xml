@@ -53,7 +53,7 @@
   <dependencies>
     <module name="intellij.platform.vcs.log"/>
     <module name="intellij.platform.vcs.log.graph"/>
-    <module name="intellij.platform.vcs.log.graph.impl"/>
+    <!-- graph.impl is internal; vcs.log.impl is public and depends on it. -->
     <module name="intellij.platform.vcs.log.impl"/>
   </dependencies>
 
