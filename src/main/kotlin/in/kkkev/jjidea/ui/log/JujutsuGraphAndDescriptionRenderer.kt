@@ -8,7 +8,9 @@ import `in`.kkkev.jjidea.jj.ClosestBookmarks
 import `in`.kkkev.jjidea.jj.LogEntry
 import `in`.kkkev.jjidea.jj.stateModel
 import `in`.kkkev.jjidea.ui.components.*
+import `in`.kkkev.jjidea.ui.log.graph.IdeaGraphPainting
 import `in`.kkkev.jjidea.ui.log.graph.ParentState
+import `in`.kkkev.jjidea.ui.log.graph.withWorkingCopyHead
 import java.awt.*
 import java.awt.font.FontRenderContext
 import java.awt.geom.Path2D
@@ -39,6 +41,8 @@ class JujutsuGraphAndDescriptionRenderer(
         // HiDPI-aware dimensions using JBValue for proper scaling. LANE_WIDTH/HORIZONTAL_PADDING
         // are internal so JujutsuLogTableRenderers.graphTextStartX can reproduce the graph indent
         // for click resolution (jj-idea-91qf).
+        // Literals match IntelliJ PaintParameters (element width 16 at ROW_HEIGHT 22,
+        // CIRCLE_RADIUS 4) without calling into PaintParameters during class initialization.
         internal val LANE_WIDTH = JBValue.UIInteger("Jujutsu.Graph.laneWidth", 16)
         private val ROW_HEIGHT = JBValue.UIInteger("Jujutsu.Graph.rowHeight", 22)
         private val COMMIT_RADIUS = JBValue.UIInteger("Jujutsu.Graph.commitRadius", 4)
@@ -304,37 +308,30 @@ class JujutsuGraphAndDescriptionRenderer(
             g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
             g2d.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
 
-            val laneWidth = LANE_WIDTH.get()
             val graphStartX = HORIZONTAL_PADDING.get()
-
-            drawGraph(g2d, graphNode, graphStartX, laneWidth)
+            drawGraph(g2d, graphNode, graphStartX)
         }
 
-        private fun drawGraph(g2d: Graphics2D, node: GraphNode, startX: Int, laneWidth: Int) {
+        private fun drawGraph(g2d: Graphics2D, node: GraphNode, startX: Int) {
             val model = table.model as? JujutsuLogTableModel ?: return
-            model.getEntry(row) ?: return
-
-            drawPassThroughLines(g2d, startX, laneWidth)
-
-            val commitX = laneX(node.lane, startX, laneWidth)
-            val commitY = height / 2
-
-            drawLinesToParents(g2d, commitX, commitY, row, startX, laneWidth)
-            drawCapArrows(g2d, startX, laneWidth)
-            edgeIndex(model).stubEdgeAt(row)?.let { (stubLane, stubEdge) ->
-                val stubX = laneX(stubLane, startX, laneWidth)
-                val state = stubEdge.state ?: return@let
-                drawElidedParentStub(
-                    g2d,
-                    colorForLane(stubLane),
-                    commitX,
-                    stubX,
-                    commitY,
-                    state,
-                    isHoveredEdge(stubEdge)
+            val entry = model.getEntry(row) ?: return
+            val printElements = node.printElements.withWorkingCopyHead(entry.isWorkingCopy || node.isWorkingCopy)
+            if (printElements.isEmpty()) return
+            val gPaint = g2d.create() as Graphics2D
+            try {
+                gPaint.translate(startX, 0)
+                val painter = IdeaGraphPainting.painter(height)
+                painter.paint(
+                    gPaint,
+                    IdeaGraphPainting.commitStyle(
+                        background,
+                        if (isSelected) table.selectionForeground else table.foreground
+                    ),
+                    printElements
                 )
+            } finally {
+                gPaint.dispose()
             }
-            drawCommitCircle(g2d, node, commitX, commitY)
         }
 
         /**

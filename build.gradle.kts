@@ -177,6 +177,11 @@ dependencies {
         // VCS modules - including the VCS itself as a plugin
         bundledPlugin("Git4Idea")
         bundledModule("intellij.platform.vcs.impl")
+        // Official Git Log graph engine + painter (personal fork; internal vcs-log APIs).
+        bundledModule("intellij.platform.vcs.log")
+        bundledModule("intellij.platform.vcs.log.graph")
+        bundledModule("intellij.platform.vcs.log.graph.impl")
+        bundledModule("intellij.platform.vcs.log.impl")
         // 2025.3 (253) onward splits ChangesTree/TreeModelBuilder/IssueNavigationConfiguration/
         // VcsUserUtil etc. out of intellij.platform.vcs.impl into a new shared module, and
         // CloneDvcsValidationUtils out into vcs.dvcs.impl. Neither module exists pre-253.

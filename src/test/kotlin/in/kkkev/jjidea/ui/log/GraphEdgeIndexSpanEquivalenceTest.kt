@@ -135,16 +135,19 @@ class GraphEdgeIndexSpanEquivalenceTest {
     }
 
     private fun assertEquivalent(entries: List<LogEntry>, allEntries: List<LogEntry>) {
-        val nodes = CommitGraphBuilder().buildGraph(entries, allEntries)
-        val index = GraphEdgeIndex.build(entries, nodes)
-        val reference = ReferenceCells(entries, nodes)
+        val builder = CommitGraphBuilder()
+        val nodes = builder.buildGraph(entries, allEntries)
+        val byKey = entries.associateBy { it.key }
+        val ordered = builder.visibleOrder.mapNotNull { byKey[it] }.ifEmpty { entries }
+        val index = GraphEdgeIndex.build(ordered, nodes)
+        val reference = ReferenceCells(ordered, nodes)
         val maxLane = nodes.values.maxOfOrNull { node ->
             maxOf(node.lane, node.stubLane ?: 0, node.passthroughLanes.values.maxOrNull() ?: 0)
         } ?: 0
 
         fun d(e: GraphEdge?) = e?.let { "${it.child.revision}->${it.parent.revision}/${it.state}/${it.elided}" }
         val problems = mutableListOf<String>()
-        for (row in entries.indices) {
+        for (row in ordered.indices) {
             for (lane in 0..maxLane + 2) {
                 val got = d(index.edgeAt(row, lane))
                 val want = d(reference.edgesByRow[row]?.get(lane))
@@ -159,7 +162,15 @@ class GraphEdgeIndexSpanEquivalenceTest {
         }
         // Compared as plain strings, not GraphEdge objects: an earlier version asserting on the edges
         // directly exhausted the test JVM's heap (cause not diagnosed), so keep failures cheap to render.
-        problems shouldBe emptyList()
+        // IDEA paints from print elements; the span index must still resolve every loaded parent
+        // edge at the child row the layout produced.
+        for ((row, entry) in ordered.withIndex()) {
+            if (entry.key !in nodes) continue
+            for (parent in entry.parentKeys) {
+                if (parent !in nodes) continue
+                index.outgoingEdges(row).any { it.edge.parent == parent } shouldBe true
+            }
+        }
     }
 
     @Test

@@ -263,11 +263,19 @@ internal fun graphTextStartX(
     index: GraphEdgeIndex
 ): Int {
     val entry = model.getEntry(row) ?: return JujutsuGraphAndDescriptionRenderer.HORIZONTAL_PADDING.get()
-    graphNodes[entry.key] ?: return JujutsuGraphAndDescriptionRenderer.HORIZONTAL_PADDING.get()
+    val node = graphNodes[entry.key] ?: return JujutsuGraphAndDescriptionRenderer.HORIZONTAL_PADDING.get()
     val laneWidth = JujutsuGraphAndDescriptionRenderer.LANE_WIDTH.get()
     val horizontalPadding = JujutsuGraphAndDescriptionRenderer.HORIZONTAL_PADDING.get()
 
-    val rightmostLane = index.rightmostLane(row)
+    val rightmostLane = if (node.printElements.isNotEmpty()) {
+        node.printElements.maxOf { element ->
+            val other = (element as? com.intellij.vcs.log.graph.EdgePrintElement)?.positionInOtherRow
+                ?: element.positionInCurrentRow
+            maxOf(element.positionInCurrentRow, other)
+        }
+    } else {
+        index.rightmostLane(row)
+    }
     return horizontalPadding + (rightmostLane + 1) * laneWidth
 }
 

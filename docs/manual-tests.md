@@ -241,9 +241,10 @@ Operation-specific drops are under MT-DND.
 
 **Graph rendering**
 
-**Code:** `ui/log/JujutsuCommitGraph.kt`, `ui/log/JujutsuGraphAndDescriptionRenderer.kt`, `ui/log/graph/DataStructures.kt`, `ui/log/graph/LayoutCalculator.kt`
+**Code:** `ui/log/JujutsuCommitGraph.kt`, `ui/log/JujutsuGraphAndDescriptionRenderer.kt`, `ui/log/graph/IdeaVcsLogGraph.kt`, `ui/log/graph/DataStructures.kt`
 
-- [ ] Graph lines render correctly for linear history, merges and branches; the working copy (`@`) indicator is visible; colours differentiate branches; the graph column auto-sizes to content
+- [ ] Graph lines render correctly for linear history, merges and branches; the working copy (`@`) is drawn as IntelliJ Git Log's concentric circle in the branch colour; colours differentiate branches; the mainline/`main`/`master` trunk sits on the leftmost lane; the graph column auto-sizes to content
+- [ ] Side-by-side with IDEA's official Git Log on the same history: lane assignment, elbows, node size, and branch colours match; `@` uses the bullseye (outer ring, gap, inner dot)
 - [ ] On a commit with ~30 bookmarks (`for i in $(seq 1 30); do jj bookmark create bm-$i; done`), the row still shows description text (not blank) and the bookmarks collapse behind a "+N more" chip rather than overflowing the cell. The chip keeps a coloured bookmark icon so the row still reads as a branch head: the tracked-bookmark glyph if every hidden bookmark is tracked (all local bookmarks count as tracked), the plain glyph if any hidden bookmark is an untracked remote, and the green tag glyph when the overflow is tags only
 - [ ] That row's tooltip lists every bookmark, including those behind "+N more", wrapping across lines and showing the full description without clipping at the screen edge; content taller than the screen scrolls instead of clipping
 - [ ] Left- or right-clicking the "+N more" chip opens a popup listing the hidden bookmarks, each as a sub-menu with the usual bookmark actions (Rename…, Delete, Forget, …). With a large hidden count (~50+, e.g. via FX-STRESS) every sub-menu's actions are enabled and clickable, and each sub-menu is labelled with the same coloured bookmark (tracked/plain) or tag glyph its own chip would show

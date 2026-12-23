@@ -1375,6 +1375,21 @@ class JujutsuLogTableModel : AbstractTableModel() {
      */
     fun getFilteredEntries(): List<LogEntry> = filteredEntries.toList()
 
+    /** Reorders the currently visible rows to [order] (VisibleGraph / Bek order). */
+    fun reorderFiltered(order: List<ChangeKey>) {
+        if (order.isEmpty() || filteredEntries.isEmpty()) return
+        val byKey = filteredEntries.associateBy { it.key }
+        val reordered = order.mapNotNull { byKey[it] }
+        if (reordered.size != filteredEntries.size) return
+        if (reordered.map { it.key } == filteredEntries.map { it.key }) return
+        filteredEntries.clear()
+        filteredEntries.addAll(reordered)
+        filteredRowByKey = buildMap(filteredEntries.size) {
+            filteredEntries.forEachIndexed { row, entry -> put(entry.key, row) }
+        }
+        fireTableDataChanged()
+    }
+
     /**
      * Update the table with new log entries.
      * Called on EDT after background loading.
