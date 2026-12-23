@@ -267,7 +267,7 @@ internal fun graphTextStartX(
     val laneWidth = JujutsuGraphAndDescriptionRenderer.LANE_WIDTH.get()
     val horizontalPadding = JujutsuGraphAndDescriptionRenderer.HORIZONTAL_PADDING.get()
 
-    val rightmostLane = if (node.printElements.isNotEmpty()) {
+    val rowRightmost = if (node.printElements.isNotEmpty()) {
         node.printElements.maxOf { element ->
             val other = (element as? com.intellij.vcs.log.graph.EdgePrintElement)?.positionInOtherRow
                 ?: element.positionInCurrentRow
@@ -276,7 +276,28 @@ internal fun graphTextStartX(
     } else {
         index.rightmostLane(row)
     }
-    return horizontalPadding + (rightmostLane + 1) * laneWidth
+    // Reserve the widest row, not just this one: a narrower row would otherwise start the
+    // lock icon and change id under a line that a neighbouring row paints further right.
+    val rightmostLane = maxOf(rowRightmost, paintedRightmostLane(graphNodes))
+    val gap = JujutsuGraphAndDescriptionRenderer.HORIZONTAL_PADDING.get()
+    return horizontalPadding + (rightmostLane + 1) * laneWidth + gap
+}
+
+private var cachedGraphNodes: Map<ChangeKey, GraphNode>? = null
+private var cachedRightmostLane: Int = 0
+
+private fun paintedRightmostLane(graphNodes: Map<ChangeKey, GraphNode>): Int {
+    if (cachedGraphNodes === graphNodes) return cachedRightmostLane
+    val lane = graphNodes.values.maxOfOrNull { node ->
+        node.printElements.maxOfOrNull { element ->
+            val other = (element as? com.intellij.vcs.log.graph.EdgePrintElement)?.positionInOtherRow
+                ?: element.positionInCurrentRow
+            maxOf(element.positionInCurrentRow, other)
+        } ?: node.lane
+    } ?: 0
+    cachedGraphNodes = graphNodes
+    cachedRightmostLane = lane
+    return lane
 }
 
 /**

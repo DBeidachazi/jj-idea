@@ -123,6 +123,10 @@ class CommitGraphBuilder {
     var recommendedWidth: Int = 1
         private set
 
+    /** Rightmost painted lane across every row, so description text clears the whole graph. */
+    var paintedRightmostLane: Int = 0
+        private set
+
     /** Kept for scale tests that previously counted incremental work. */
     val incrementalOperationCount: Long get() = lastOperationCount
 
@@ -262,6 +266,7 @@ class CommitGraphBuilder {
         remappedParents.clear()
         visibleOrder = emptyList()
         recommendedWidth = 1
+        paintedRightmostLane = 0
     }
 
     /**
@@ -319,6 +324,13 @@ class CommitGraphBuilder {
         report.count("operations", lastOperationCount)
         visibleOrder = layout.order
         recommendedWidth = layout.recommendedWidth
+        paintedRightmostLane = layout.nodes.values.maxOfOrNull { node ->
+            node.printElements.maxOfOrNull { element ->
+                val other = (element as? com.intellij.vcs.log.graph.EdgePrintElement)?.positionInOtherRow
+                    ?: element.positionInCurrentRow
+                maxOf(element.positionInCurrentRow, other)
+            } ?: node.lane
+        } ?: 0
         val loaded = entries.mapTo(HashSet()) { it.key }
         val capsByParent = HashMap<ChangeKey, MutableMap<ChangeKey, Int>>()
         for ((key, idea) in layout.nodes) {

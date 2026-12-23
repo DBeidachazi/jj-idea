@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-- **Log graph**: the Jujutsu log now uses IntelliJ IDEA's official Git Log graph layout and painter. The trunk stays on the left, side branches open to the right, and the working copy (`@`) is drawn as IDEA's concentric circle.
+- **Log graph**: the Jujutsu log now uses IntelliJ IDEA's official Git Log graph layout and painter. The trunk stays on the left, side branches open to the right, and the working copy (`@`) is drawn as IDEA's concentric circle. Description text starts past the widest graph lane, and ordinary branch edges stay continuous.
 - **Simplified Chinese**: menus, dialogs, settings, and notifications are shown in Simplified Chinese when the IDE language is 简体中文. Other languages, including English, are unchanged.
 - **Simplified Chinese wording**: advance, forget, annotate, divergent changes, unbookmarked heads, remotes, operation revert, and abandon now use consistent terms (推进, 仅本地移除, 注解, 分歧, 无书签末端, 远程仓库, 回滚, 丢弃).
 

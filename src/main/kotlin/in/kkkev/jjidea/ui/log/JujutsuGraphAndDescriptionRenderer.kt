@@ -320,6 +320,8 @@ class JujutsuGraphAndDescriptionRenderer(
             val gPaint = g2d.create() as Graphics2D
             try {
                 gPaint.translate(startX, 0)
+                val textStart = textStartX()
+                gPaint.clipRect(0, 0, (textStart - startX).coerceAtLeast(0), height)
                 val painter = IdeaGraphPainting.painter(height)
                 painter.paint(
                     gPaint,

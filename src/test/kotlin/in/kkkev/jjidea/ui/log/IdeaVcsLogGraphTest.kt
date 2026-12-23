@@ -6,6 +6,7 @@ import `in`.kkkev.jjidea.jj.ChangeKey
 import `in`.kkkev.jjidea.jj.CommitId
 import `in`.kkkev.jjidea.jj.JujutsuRepository
 import `in`.kkkev.jjidea.jj.LogEntry
+import `in`.kkkev.jjidea.ui.log.graph.HeadPriorityComparator
 import `in`.kkkev.jjidea.ui.log.graph.IdeaVcsLogGraph
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.ints.shouldBeGreaterThan
@@ -64,6 +65,51 @@ class IdeaVcsLogGraphTest {
         mainRowRight shouldBeGreaterThan 0
         nodes.getValue(key("side")).isWorkingCopy shouldBe true
         nodes.getValue(key("side")).printElements shouldNotBe emptyList<Any>()
+    }
+
+    @Test
+    fun `main bookmark stays left of side-branch heads that descend from it`() {
+        // Mirrors the visual repo: side-branch heads sit above the main tip, and main has children.
+        val side = entry("side", "main", workingCopy = true)
+        val feature = entry(
+            "feat",
+            "main",
+            bookmarks = listOf(Bookmark("feat"))
+        )
+        val main = entry(
+            "main",
+            "root",
+            bookmarks = listOf(Bookmark("main"), Bookmark("main@origin")),
+            immutable = true
+        )
+        val root = entry("root", immutable = true)
+        val entries = listOf(side, feature, main, root)
+
+        val layout = IdeaVcsLogGraph.layout(entries)
+        val mainNode = layout.nodes.getValue(key("main"))
+        val mainLane = mainNode.printElements.filterIsInstance<com.intellij.vcs.log.graph.NodePrintElement>()
+            .single().positionInCurrentRow
+        val leftmost = mainNode.printElements.minOf { it.positionInCurrentRow }
+        mainLane shouldBe 0
+        mainLane shouldBe leftmost
+        HeadPriorityComparator.findTrunkHead(entries) { entry -> entry.parentKeys } shouldBe key("main")
+    }
+
+    @Test
+    fun `edges spanning about a dozen rows stay continuous`() {
+        val entries = (0..40).map { i ->
+            entry("e$i", if (i < 40) "e${i + 1}" else "root")
+        } + entry("root")
+        // A second parent chain so the first edge is not the only line, spanning 40 rows.
+        val tip = entry("tip", "root")
+        val layout = IdeaVcsLogGraph.layout(listOf(tip) + entries)
+        val mid = layout.nodes.getValue(key("e20"))
+        val continues = mid.printElements.any {
+            it is com.intellij.vcs.log.graph.EdgePrintElement &&
+                it.type == com.intellij.vcs.log.graph.EdgePrintElement.Type.DOWN &&
+                !it.hasArrow()
+        }
+        continues shouldBe true
     }
 
     @Test

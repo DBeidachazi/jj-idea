@@ -73,6 +73,10 @@ internal object IdeaVcsLogGraph {
             null,
             matched
         )
+        // Official Git Log keeps ordinary branch edges continuous. VisibleGraphImpl hides
+        // long edges by default, which collapses them to arrows; match the log UI that
+        // shows those edges unless the user turns them off.
+        visible.actionController.setLongEdgesHidden(false)
         return snapshot(visible, byKey)
     }
 
@@ -239,17 +243,27 @@ internal class HeadPriorityComparator(
 
     override fun compare(a: ChangeKey, b: ChangeKey): Int {
         if (a == b) return 0
-        val rank = rank(a).compareTo(rank(b))
-        if (rank != 0) return rank
-        val ta = timestamp(a)
-        val tb = timestamp(b)
-        if (ta != tb) return tb.compareTo(ta) // newer first
-        return a.revision.short.compareTo(b.revision.short)
+        return try {
+            val rank = rank(a).compareTo(rank(b))
+            if (rank != 0) return rank
+            val ta = timestamp(a)
+            val tb = timestamp(b)
+            if (ta != tb) return tb.compareTo(ta) // newer first
+            a.revision.short.compareTo(b.revision.short)
+        } catch (_: RuntimeException) {
+            // PermanentGraphImpl drops the whole sort if the comparator throws, which
+            // leaves branch heads in hash order and can push main to the right.
+            0
+        }
     }
 
     private fun rank(head: ChangeKey): Int {
         if (head == trunkHead) return 0
         val entry = byKey[head] as? LogEntry ?: return 3
+        val trunkBookmark = entry.bookmarks.any {
+            !it.deleted && it.localName.lowercase() in HeadPriorityComparator.TRUNK_NAMES
+        }
+        if (trunkBookmark) return 0
         if (entry.immutable) return 1
         if (entry.bookmarks.any { !it.deleted }) return 2
         if (entry.isWorkingCopy) return 4
@@ -262,7 +276,7 @@ internal class HeadPriorityComparator(
     }
 
     companion object {
-        private val TRUNK_NAMES = setOf("main", "master", "trunk")
+        internal val TRUNK_NAMES = setOf("main", "master", "trunk")
 
         internal fun findTrunkHead(
             entries: List<GraphableEntry>,
@@ -290,9 +304,25 @@ internal class HeadPriorityComparator(
             while (seen.add(current)) {
                 val kids = children[current].orEmpty()
                 if (kids.isEmpty()) return current
-                current = pickTrunkChild(kids, byKey, children) ?: return current
+                // Side branches often start as children of the main tip. Following the child
+                // with the most descendants would treat that side branch as the trunk and
+                // lay main out to the right.
+                val mainline = kids.filter { kid -> isMainlineChild(kid, byKey, kids.size) }
+                if (mainline.isEmpty()) return current
+                current = pickTrunkChild(mainline, byKey, children) ?: return current
             }
             return current
+        }
+
+        private fun isMainlineChild(kid: ChangeKey, byKey: Map<ChangeKey, LogEntry>, siblingCount: Int): Boolean {
+            val entry = byKey[kid] ?: return false
+            val names = entry.bookmarks.filter { !it.deleted }.map { it.localName.lowercase() }
+            if (names.any { it in TRUNK_NAMES }) return true
+            if (names.isNotEmpty()) return false
+            // An unbookmarked working copy continues main only when it is the only child.
+            // A side-branch working copy sitting next to other children must not become the trunk.
+            if (entry.isWorkingCopy) return siblingCount == 1
+            return entry.immutable
         }
 
         private fun pickTrunkChild(
