@@ -141,11 +141,10 @@ class JujutsuAnnotationProviderTest {
         exception.message!!.isBlank() shouldBe false
     }
 
-    // Regression test for jj-idea-a921: the cache used to be a plain, never-invalidated HashMap,
-    // so a stale annotation (computed against the old @-) would keep being served forever after
-    // a working-copy change. It must now be cleared when the working-copy state model notifies.
+    // Regression test for jj-idea-a921 + perf fix: cached annotations are keyed by (file, baseCommitId)
+    // so editing @ (snapshot change with unchanged @-) keeps the cache warm, while changing @- evicts it.
     @Test
-    fun `working-copy change invalidates the annotation cache`() {
+    fun `working-copy change preserves cache when parent commit is unchanged and invalidates when parent changes`() {
         val listenerSlot = slot<NotifiableState.Listener<Map<String, LogEntry>>>()
         val workingCopies = mockk<NotifiableState<Map<String, LogEntry>>> {
             every { connect(any(), capture(listenerSlot)) } just Runs
@@ -161,13 +160,26 @@ class JujutsuAnnotationProviderTest {
         every { project.getService(JujutsuStateModel::class.java) } returns stateModel
 
         val fakeAnnotation = mockk<FileAnnotation>()
-        // First cache access subscribes to working-copy-change invalidation as a side effect.
         provider.getFromCache(file) shouldBe null
-        provider.cacheForTest()[file] = fakeAnnotation
+        provider.cacheEntriesForTest()[file] = JujutsuAnnotationProvider.CachedAnnotation(
+            repoPath = "/repo",
+            baseCommitId = "parent-aaa",
+            annotation = fakeAnnotation
+        )
         provider.getFromCache(file) shouldBe fakeAnnotation
 
-        listenerSlot.captured.changed(emptyMap())
+        val sameParentWc = LogEntry(
+            repo = repo,
+            id = ChangeId("wc", "wc"),
+            commitId = CommitId("wc-snapshot-2"),
+            underlyingDescription = "editing @",
+            parentCommitIds = listOf(CommitId("parent-aaa"))
+        )
+        listenerSlot.captured.changed(mapOf("/repo" to sameParentWc))
+        provider.getFromCache(file) shouldBe fakeAnnotation
 
+        val newParentWc = sameParentWc.copy(parentCommitIds = listOf(CommitId("parent-bbb")))
+        listenerSlot.captured.changed(mapOf("/repo" to newParentWc))
         provider.getFromCache(file) shouldBe null
     }
 
@@ -295,7 +307,7 @@ class JujutsuAnnotationProviderTest {
             provider.populateCache(file)
 
             absentNotifications shouldBe emptyList()
-            provider.cacheForTest().isEmpty() shouldBe true
+            provider.cacheEntriesForTest().isEmpty() shouldBe true
         }
 
     @Test

@@ -28,6 +28,7 @@ import `in`.kkkev.jjidea.vcs.changes.CommitIdRevisionNumber
 import `in`.kkkev.jjidea.vcs.filePath
 import kotlinx.datetime.Instant
 import java.util.*
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * File annotation for Jujutsu, showing line-by-line change information
@@ -38,9 +39,67 @@ class JujutsuFileAnnotation(
     private val file: VirtualFile,
     private val annotationLines: List<AnnotationLine>,
     private val vcsKey: VcsKey,
-    private val workingCopyChangeId: ChangeId? = null
+    private val workingCopyChangeId: ChangeId? = null,
+    private val previousByCommit: Map<String, `in`.kkkev.jjidea.jj.cli.AnnotationParser.PreviousFileRef?> = emptyMap(),
+    private val relativeFilePath: String? = null
 ) : FileAnnotation(project) {
     private val log = Logger.getInstance(javaClass)
+
+    // Cached derived structures so repeated platform queries never re-sort or rebuild allocations.
+    private val cachedAnnotatedContent: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        annotationLines.joinToString("\n") { it.lineContent }
+    }
+
+    private val uniqueLinesByTimestamp: List<AnnotationLine> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        annotationLines
+            .distinctBy { it.id }
+            .sortedByDescending { it.authorTimestamp }
+    }
+
+    private val cachedRevisions: List<VcsFileRevision> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        uniqueLinesByTimestamp.map { AnnotationFileRevision(it, file, repo) }
+    }
+
+    private val cachedAuthorsMapping: Map<VcsRevisionNumber, String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        annotationLines
+            .distinctBy { it.id }
+            .associate { ChangeIdRevisionNumber(it.id) as VcsRevisionNumber to it.author.name }
+    }
+
+    private val cachedRevisionsOrder: List<List<VcsRevisionNumber>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        uniqueLinesByTimestamp.map { listOf(ChangeIdRevisionNumber(it.id) as VcsRevisionNumber) }
+    }
+
+    // Fallback existence cache for non-git-blame annotations so context menu update() never
+    // spawns repeated `jj file show` subprocesses for the same parent revision.
+    private val fileExistenceCache = ConcurrentHashMap<String, Boolean>()
+
+    // Per-commit HTML tooltip cache keyed by (commitId, issueLinkCount) to avoid rebuilding HTML on mousemove.
+    private val tooltipCache = ConcurrentHashMap<String, String>()
+
+    @Volatile
+    private var cachedLinkSignature: Int = -1
+
+    private val cachedPreviousProvider: PreviousFileRevisionProvider by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        object : PreviousFileRevisionProvider {
+            override fun getPreviousRevision(lineNumber: Int): VcsFileRevision? {
+                val line = getAnnotationLine(lineNumber) ?: return null
+                val parentId = line.parentIds.singleOrNull() ?: return null
+                val parentCommitId = line.parentCommitIds.singleOrNull()
+                if (previousByCommit.containsKey(line.commitId.full)) {
+                    val prev = previousByCommit[line.commitId.full] ?: return null
+                    if (relativeFilePath == null || prev.filename == relativeFilePath) {
+                        return ParentFileRevision(parentId, parentCommitId, file, repo)
+                    }
+                }
+                return ParentFileRevision(parentId, parentCommitId, file, repo)
+                    .takeIf { fileExistsAt(parentCommitId ?: parentId) }
+            }
+
+            override fun getLastRevision(): VcsFileRevision? =
+                workingCopyChangeId?.let { ParentFileRevision(it, null, file, repo) } ?: getRevisions().firstOrNull()
+        }
+    }
 
     override fun getFile() = file
 
@@ -50,8 +109,18 @@ class JujutsuFileAnnotation(
 
     override fun getToolTip(lineNumber: Int): String? = null
 
-    override fun getHtmlToolTip(lineNumber: Int) = getAnnotationLine(lineNumber)
-        ?.getHtmlTooltip(IssueLinkifier(IssueNavigationConfiguration.getInstance(project)))
+    override fun getHtmlToolTip(lineNumber: Int): String? {
+        val line = getAnnotationLine(lineNumber) ?: return null
+        val config = IssueNavigationConfiguration.getInstance(project)
+        val signature = config.links.hashCode()
+        if (signature != cachedLinkSignature) {
+            tooltipCache.clear()
+            cachedLinkSignature = signature
+        }
+        return tooltipCache.computeIfAbsent(line.commitId.full) {
+            line.getHtmlTooltip(IssueLinkifier(config))
+        }
+    }
 
     override fun getLineDate(lineNumber: Int) = getAnnotationLine(lineNumber)?.authorTimestamp?.toJavaDate()
 
@@ -66,27 +135,15 @@ class JujutsuFileAnnotation(
 
     override fun getLineCount() = annotationLines.size
 
-    override fun getAnnotatedContent() = annotationLines.joinToString("\n") { it.lineContent }
+    override fun getAnnotatedContent() = cachedAnnotatedContent
 
     override fun getCurrentRevision() = workingCopyChangeId?.let(::ChangeIdRevisionNumber)
 
-    override fun getRevisions(): List<VcsFileRevision> = annotationLines
-        .distinctBy { it.id }
-        .sortedByDescending { it.authorTimestamp }
-        .map { AnnotationFileRevision(it, file, repo) }
+    override fun getRevisions(): List<VcsFileRevision> = cachedRevisions
 
-    override fun getAuthorsMappingProvider() = AuthorsMappingProvider {
-        annotationLines
-            .distinctBy { it.id }
-            .associate { ChangeIdRevisionNumber(it.id) as VcsRevisionNumber to it.author.name }
-    }
+    override fun getAuthorsMappingProvider() = AuthorsMappingProvider { cachedAuthorsMapping }
 
-    override fun getRevisionsOrderProvider() = RevisionsOrderProvider {
-        annotationLines
-            .distinctBy { it.id }
-            .sortedByDescending { it.authorTimestamp }
-            .map { listOf(ChangeIdRevisionNumber(it.id) as VcsRevisionNumber) }
-    }
+    override fun getRevisionsOrderProvider() = RevisionsOrderProvider { cachedRevisionsOrder }
 
     /**
      * "Previous" is the ancestrally correct parent of the line's own change, not merely the
@@ -94,34 +151,19 @@ class JujutsuFileAnnotation(
      * of [getRevisions] cannot support correctly). A merge commit has multiple parents with no
      * single correct "previous", so those lines decline (return null) rather than guess.
      */
-    override fun getPreviousFileRevisionProvider() = object : PreviousFileRevisionProvider {
-        override fun getPreviousRevision(lineNumber: Int): VcsFileRevision? {
-            val line = getAnnotationLine(lineNumber) ?: return null
-            val parentId = line.parentIds.singleOrNull() ?: return null
-            val parentCommitId = line.parentCommitIds.singleOrNull()
-            return ParentFileRevision(parentId, parentCommitId, file, repo)
-                .takeIf { fileExistsAt(parentCommitId ?: parentId) }
-        }
-
-        override fun getLastRevision(): VcsFileRevision? =
-            workingCopyChangeId?.let { ParentFileRevision(it, null, file, repo) } ?: getRevisions().firstOrNull()
-    }
+    override fun getPreviousFileRevisionProvider() = cachedPreviousProvider
 
     /**
-     * True if [file] has content at [revision]. Pre-empts "Annotate Previous Revision" on a line
-     * whose owning change added the file — that change's own parent(s) legitimately lack it, so
-     * [ParentFileRevision.loadContent] would otherwise throw a raw "No such path" VcsException
-     * instead of the action simply being unavailable (jj-idea-o95r), mirroring the existing
-     * multi-parent (merge-commit) decline above.
-     *
-     * Called from [PreviousFileRevisionProvider.getPreviousRevision], which the platform invokes
-     * from [AnnotatePreviousRevisionAction]'s BGT `update()` — that runs under an implicit
-     * ReadAction, so the CLI call must run on a separate pooled thread rather than blocking this
-     * one directly (jj-idea-xssw), same as [AnnotationFileRevision.loadContent] below.
+     * True if [file] has content at [revision], cached per revision to prevent repeated blocking
+     * `jj file show` invocations during right-click menu `update()`.
      */
     private fun fileExistsAt(revision: Revision): Boolean {
+        val key = (revision as? CommitId)?.full ?: revision.toString()
+        fileExistenceCache[key]?.let { return it }
         val future = runInBackground { repo.commandExecutor.show(file.filePath, revision) }
-        return ProgressIndicatorUtils.awaitWithCheckCanceled(future) is CommandExecutor.CommandResult.Success
+        val exists = ProgressIndicatorUtils.awaitWithCheckCanceled(future) is CommandExecutor.CommandResult.Success
+        fileExistenceCache[key] = exists
+        return exists
     }
 
     /**

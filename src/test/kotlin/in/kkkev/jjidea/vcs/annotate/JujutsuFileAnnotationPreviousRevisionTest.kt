@@ -82,4 +82,18 @@ class JujutsuFileAnnotationPreviousRevisionTest {
 
         previous.shouldBeNull()
     }
+
+    @Test
+    fun `previous revision caches file existence checks across repeated context menu updates`() {
+        every { repo.commandExecutor } returns commandExecutor
+        every { commandExecutor.show(any(), parent) } returns commandResult(0, "content", "")
+        val annotation = annotationWith(line("child1", parentIds = listOf(parent)))
+        val provider = annotation.getPreviousFileRevisionProvider()!!
+
+        repeat(10) {
+            provider.getPreviousRevision(0)?.revisionNumber shouldBe ChangeIdRevisionNumber(parent)
+        }
+
+        io.mockk.verify(exactly = 1) { commandExecutor.show(any(), parent) }
+    }
 }

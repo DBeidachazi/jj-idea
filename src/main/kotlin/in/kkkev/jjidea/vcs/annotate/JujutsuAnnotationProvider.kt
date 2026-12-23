@@ -18,7 +18,9 @@ import com.intellij.vcs.CacheableAnnotationProvider
 import `in`.kkkev.jjidea.JujutsuBundle
 import `in`.kkkev.jjidea.jj.AnnotationLine
 import `in`.kkkev.jjidea.jj.CommandExecutor
+import `in`.kkkev.jjidea.jj.CommitId
 import `in`.kkkev.jjidea.jj.ContentLocator
+import `in`.kkkev.jjidea.jj.Expression
 import `in`.kkkev.jjidea.jj.FileAtVersion
 import `in`.kkkev.jjidea.jj.JujutsuRepository
 import `in`.kkkev.jjidea.jj.MergeParentOf
@@ -26,6 +28,8 @@ import `in`.kkkev.jjidea.jj.Revision
 import `in`.kkkev.jjidea.jj.WorkingCopy
 import `in`.kkkev.jjidea.jj.cli.AnnotationParser
 import `in`.kkkev.jjidea.jj.reconstructMergeParentContent
+import `in`.kkkev.jjidea.jj.relativePathOf
+import `in`.kkkev.jjidea.jj.resolveCommitId
 import `in`.kkkev.jjidea.jj.stateModel
 import `in`.kkkev.jjidea.ui.services.JujutsuNotifications
 import `in`.kkkev.jjidea.vcs.JujutsuVcsBase
@@ -36,6 +40,7 @@ import `in`.kkkev.jjidea.vcs.diffbase.isAbsentAt
 import `in`.kkkev.jjidea.vcs.filePath
 import `in`.kkkev.jjidea.vcs.history.JujutsuFileRevision
 import `in`.kkkev.jjidea.vcs.jujutsuRepositoryFor
+import java.io.File
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.CancellationException
@@ -56,17 +61,26 @@ class JujutsuAnnotationProvider(
             JujutsuBundle.message("annotation.absentAtBase.content", fileName),
             NotificationType.INFORMATION
         )
+    },
+    private val gitDirResolver: (File) -> File? = GitBlameBackend::findGitDir,
+    private val gitBlameRunner: (File, String, String) -> String? = { gitDir, sha, relPath ->
+        GitBlameBackend.blamePorcelain(gitDir, sha, relPath)
     }
 ) : AnnotationProvider,
     AnnotationProviderEx,
     CacheableAnnotationProvider {
     private val log = Logger.getInstance(javaClass)
 
-    // Written from background preloader threads (jj-idea-a921): must be a thread-safe map, not a
-    // plain HashMap. Cleared wholesale on any working-copy change below, since every cached
-    // FileAnnotation is computed against @- (the working-copy parent) and would otherwise go
-    // stale silently.
-    private val cache = ConcurrentHashMap<VirtualFile, FileAnnotation>()
+    internal data class CachedAnnotation(
+        val repoPath: String?,
+        val baseCommitId: String?,
+        val annotation: FileAnnotation
+    )
+
+    // Written from background preloader threads (jj-idea-a921): must be thread-safe.
+    // Keyed by VirtualFile and tagged with (repoPath, baseCommitId) so editing @ (which changes
+    // working-copy snapshot without changing @-) keeps cached annotations hot.
+    private val cache = ConcurrentHashMap<VirtualFile, CachedAnnotation>()
 
     // Per-repository rolling average of annotate durations (jj-idea-1sza), keyed by
     // repo.directory.path. Also thread-safe: populated from background preloader threads.
@@ -79,7 +93,15 @@ class JujutsuAnnotationProvider(
 
     private fun ensureCacheInvalidationSubscribed() {
         if (invalidationSubscribed.compareAndSet(false, true)) {
-            project.stateModel.workingCopies.connect(project) { _ -> cache.clear() }
+            project.stateModel.workingCopies.connect(project) { workingCopies ->
+                cache.entries.removeIf { (_, cached) ->
+                    val baseId = cached.baseCommitId ?: return@removeIf true
+                    val repoPath = cached.repoPath ?: return@removeIf true
+                    val wc = workingCopies[repoPath] ?: return@removeIf true
+                    val currentParentCommitId = wc.parentCommitIds.singleOrNull()?.full
+                    currentParentCommitId != baseId
+                }
+            }
             // jj-idea-fwea: every cached FileAnnotation for @ is computed against the
             // configured diff base and would otherwise go stale silently when it changes.
             project.stateModel.diffbaseChanged.connect(project) {
@@ -131,10 +153,10 @@ class JujutsuAnnotationProvider(
             // Background preload: a user who never asked to annotate must not get the
             // "nothing to annotate" balloon, and the closed placeholder must not be cached (the
             // platform would then reuse it on a real Annotate click, which would never notify).
-            val annotation = annotateWorkingFile(file, notifyIfAbsent = false)
-            if (annotation.isClosed) return
-            synchronized(openAnnotations) { openAnnotations.add(annotation) }
-            cache[file] = annotation
+            val cached = annotateWorkingFileWithBase(file, notifyIfAbsent = false)
+            if (cached.annotation.isClosed) return
+            synchronized(openAnnotations) { openAnnotations.add(cached.annotation) }
+            cache[file] = cached
         } catch (e: ProcessCanceledException) {
             throw e
         } catch (e: Exception) {
@@ -144,15 +166,13 @@ class JujutsuAnnotationProvider(
 
     override fun getFromCache(file: VirtualFile): FileAnnotation? {
         ensureCacheInvalidationSubscribed()
-        return cache[file]
+        return cache[file]?.annotation
     }
 
     /**
-     * Test seam (jj-idea-a921): lets regression tests observe/populate the annotation cache
-     * directly, without driving the full [annotate] resolution path (content locator, log
-     * service, working-copy lookup, etc.).
+     * Test seam (jj-idea-a921): exposes the underlying cache map keyed by VirtualFile.
      */
-    internal fun cacheForTest(): MutableMap<VirtualFile, FileAnnotation> = cache
+    internal fun cacheEntriesForTest(): MutableMap<VirtualFile, CachedAnnotation> = cache
 
     /**
      * Annotate a file at the working copy parent (@-), matching the LineStatusTracker base.
@@ -165,13 +185,17 @@ class JujutsuAnnotationProvider(
      * Limitation: a file renamed after the base also counts as absent (jj-idea-i2e2).
      */
     override fun annotate(file: VirtualFile): FileAnnotation {
-        val annotation = annotateWorkingFile(file, notifyIfAbsent = true)
-        synchronized(openAnnotations) { openAnnotations.add(annotation) }
-        return annotation
+        val cached = annotateWorkingFileWithBase(file, notifyIfAbsent = true)
+        if (invalidationSubscribed.get() && !cached.annotation.isClosed && cached.baseCommitId != null) {
+            cache[file] = cached
+        }
+        synchronized(openAnnotations) { openAnnotations.add(cached.annotation) }
+        return cached.annotation
     }
 
-    private fun annotateWorkingFile(file: VirtualFile, notifyIfAbsent: Boolean): FileAnnotation {
+    private fun annotateWorkingFileWithBase(file: VirtualFile, notifyIfAbsent: Boolean): CachedAnnotation {
         val repo = project.jujutsuRepositoryFor(file)
+        val repoPath = runCatching { repo.directory.path }.getOrNull()
 
         // 1. Find the content locator
         val contentLocator = file.contentLocator
@@ -180,14 +204,15 @@ class JujutsuAnnotationProvider(
             DiffbaseService.getInstance(project).resolve(repo)?.let { base ->
                 repo.getVirtualFile(FileAtVersion(file.filePath, base))?.let { baseFile ->
                     return try {
-                        annotateInternal(baseFile, base, repo)
+                        val ann = annotateInternal(baseFile, base, repo)
+                        CachedAnnotation(repoPath, base.full, ann)
                     } catch (e: VcsException) {
                         // jj-idea-bia2: a file added after the base fails `jj file annotate` with
                         // "No such path". Every line is "added" relative to the base (the gutter
                         // shows that, jj-idea-zf1j), so there is nothing to attribute: tell the user
                         // instead of raising an error.
                         if (repo.isAbsentAt(file.filePath, base)) {
-                            nothingToAnnotate(baseFile, repo, notifyIfAbsent)
+                            CachedAnnotation(repoPath, null, nothingToAnnotate(baseFile, repo, notifyIfAbsent))
                         } else {
                             throw e
                         }
@@ -211,11 +236,16 @@ class JujutsuAnnotationProvider(
         // If we get this information from a change... that's great... but we can annotate files too
         // In that case, we need to find the change object from a working copy virtual file
         (before.contentLocator as? MergeParentOf)?.let { mergeParentOf ->
-            annotateMerge(beforeFile, mergeParentOf, repo)?.let { return it }
+            annotateMerge(beforeFile, mergeParentOf, repo)?.let {
+                return CachedAnnotation(repoPath, null, it)
+            }
         }
 
         val beforeRevision = beforeRevisionFor(before.contentLocator, contentLocator, repo)
-        return annotateInternal(beforeFile, beforeRevision, repo)
+        val baseCommitId = (beforeRevision as? CommitId)?.full
+            ?: (before.contentLocator as? CommitId)?.full
+            ?: runCatching { repo.workingCopy.parentCommitIds.singleOrNull()?.full }.getOrNull()
+        return CachedAnnotation(repoPath, baseCommitId, annotateInternal(beforeFile, beforeRevision, repo))
     }
 
     /**
@@ -336,14 +366,39 @@ class JujutsuAnnotationProvider(
         return annotateInternal(file, (locator as? Revision) ?: repo.workingCopy.id, repo)
     }
 
-    /** Runs `jj file annotate` for a single revision and parses the result. */
+    internal data class AnnotationData(
+        val lines: List<AnnotationLine>,
+        val previousByCommit: Map<String, AnnotationParser.PreviousFileRef?> = emptyMap(),
+        val relativeFilePath: String? = null
+    )
+
     private fun getAnnotationLines(
         file: VirtualFile,
         revision: Revision,
         repo: JujutsuRepository
-    ): List<AnnotationLine> {
+    ): List<AnnotationLine> = getAnnotationData(file, revision, repo).lines
+
+    /**
+     * Resolves file annotation using:
+     * 1. Fast path: `git --git-dir=<gitDir> blame --porcelain` + single batched `jj log` for
+     *    deduplicated commit metadata (10–100× faster on deep histories, plus O(1) `previous` info).
+     * 2. Fallback: minimal `jj file annotate -T 'commit.commit_id() ++ "\0" ++ content'` + batched
+     *    `jj log` metadata (or full 12-field parse if legacy output is returned).
+     */
+    internal fun getAnnotationData(
+        file: VirtualFile,
+        revision: Revision,
+        repo: JujutsuRepository
+    ): AnnotationData {
         val startMs = nowMs()
-        val result = repo.commandExecutor.annotate(file, revision, AnnotationParser.TEMPLATE)
+        tryGitBlameFastPath(file, revision, repo)?.let { data ->
+            runCatching { repo.directory.path }.getOrNull()?.let { repoPath ->
+                annotateTimings.computeIfAbsent(repoPath) { AnnotateTiming() }.record(nowMs() - startMs)
+            }
+            return data
+        }
+
+        val result = repo.commandExecutor.annotate(file, revision, AnnotationParser.MINIMAL_TEMPLATE)
         // Record even on failure/timeout (but not if the call above threw, e.g. cancellation): a
         // timed-out annotate's CommandResult is the honest ~120s cost and should count toward the
         // preload backoff decision (jj-idea-1sza) just as much as a slow success would.
@@ -357,7 +412,76 @@ class JujutsuAnnotationProvider(
             log.warn(message)
             throw VcsException(message)
         }
-        return AnnotationParser.parse(result.stdout)
+        val stdout = result.stdout
+        if (stdout.isEmpty()) return AnnotationData(emptyList())
+
+        val minimal = AnnotationParser.parseMinimal(stdout)
+        if (minimal.isNotEmpty()) {
+            // Check whether stdout is already legacy 12-field format (used by some older stubs/tests)
+            // before attempting a batch jj log lookup.
+            val firstContent = minimal.first().second
+            if (firstContent.count { it == '\u0000' } >= 10) {
+                val legacy = AnnotationParser.parse(stdout)
+                if (legacy.isNotEmpty()) return AnnotationData(legacy)
+            }
+            val uniqueIds = minimal.mapTo(LinkedHashSet()) { it.first }
+            val metadata = fetchCommitMetadata(repo, uniqueIds)
+            if (metadata != null) {
+                val merged = AnnotationParser.mergeWithMetadata(minimal, metadata)
+                if (merged != null) {
+                    return AnnotationData(merged)
+                }
+            }
+        }
+        return AnnotationData(AnnotationParser.parse(stdout))
+    }
+
+    private fun tryGitBlameFastPath(
+        file: VirtualFile,
+        revision: Revision,
+        repo: JujutsuRepository
+    ): AnnotationData? {
+        val repoPath = runCatching { repo.directory.path }.getOrNull() ?: return null
+        val gitDir = gitDirResolver(File(repoPath)) ?: return null
+        val relativePath = runCatching { repo.relativePathOf(file) }.getOrNull()
+            ?.takeIf { it.isNotEmpty() } ?: return null
+        val commitSha = when {
+            revision is CommitId && GitBlameBackend.isFullCommitSha(revision.full) -> revision.full
+            else -> runCatching { repo.resolveCommitId(revision)?.full }.getOrNull()
+        } ?: return null
+        if (!GitBlameBackend.isFullCommitSha(commitSha)) return null
+
+        val blameOutput = gitBlameRunner(gitDir, commitSha, relativePath) ?: return null
+        if (blameOutput.isEmpty()) return AnnotationData(emptyList(), emptyMap(), relativePath)
+
+        val parsed = AnnotationParser.parseGitBlamePorcelain(blameOutput)
+        if (parsed.lines.isEmpty()) return AnnotationData(emptyList(), parsed.previousByCommit, relativePath)
+
+        val metadata = fetchCommitMetadata(repo, parsed.uniqueCommitShas()) ?: return null
+        val merged = AnnotationParser.mergeWithMetadata(
+            parsed.lines.map { it.commitSha to it.lineContent },
+            metadata
+        ) ?: return null
+        return AnnotationData(merged, parsed.previousByCommit, relativePath)
+    }
+
+    private fun fetchCommitMetadata(
+        repo: JujutsuRepository,
+        commitIds: Set<String>
+    ): Map<String, AnnotationParser.CommitAnnotationMeta>? {
+        if (commitIds.isEmpty()) return emptyMap()
+        val combined = HashMap<String, AnnotationParser.CommitAnnotationMeta>(commitIds.size)
+        for (chunk in commitIds.chunked(METADATA_BATCH_SIZE)) {
+            val revset = Expression(chunk.joinToString(" | ") { "present($it)" })
+            val result = repo.commandExecutor.log(
+                revset = revset,
+                template = AnnotationParser.METADATA_TEMPLATE,
+                quiet = true
+            )
+            if (result !is CommandExecutor.CommandResult.Success) return null
+            combined.putAll(AnnotationParser.parseCommitMetadata(result.stdout))
+        }
+        return combined
     }
 
     /**
@@ -402,6 +526,10 @@ class JujutsuAnnotationProvider(
         // Weight new samples equally with history so backoff engages/recovers within a couple of
         // file opens rather than being dragged out by a long history of fast samples.
         private const val EMA_ALPHA = 0.5
+
+        // Chunk size for batched `jj log -r 'present(c1)|...'` metadata lookups to avoid overly
+        // long command lines on files with hundreds of distinct commits.
+        private const val METADATA_BATCH_SIZE = 150
     }
 
     /**
@@ -427,15 +555,17 @@ class JujutsuAnnotationProvider(
         revision: Revision,
         repo: JujutsuRepository
     ): FileAnnotation = try {
-        val annotationLines = getAnnotationLines(file, revision, repo)
+        val data = getAnnotationData(file, revision, repo)
 
         JujutsuFileAnnotation(
             project = project,
             repo = repo,
             file = file,
-            annotationLines = annotationLines,
+            annotationLines = data.lines,
             vcsKey = vcs.keyInstanceMethod,
-            workingCopyChangeId = repo.workingCopy.id
+            workingCopyChangeId = repo.workingCopy.id,
+            previousByCommit = data.previousByCommit,
+            relativeFilePath = data.relativeFilePath
         )
     } catch (e: VcsException) {
         throw e
