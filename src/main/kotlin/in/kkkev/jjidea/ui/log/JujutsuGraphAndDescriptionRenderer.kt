@@ -44,6 +44,7 @@ class JujutsuGraphAndDescriptionRenderer(
         // Literals match IntelliJ PaintParameters (element width 16 at ROW_HEIGHT 22,
         // CIRCLE_RADIUS 4) without calling into PaintParameters during class initialization.
         internal val LANE_WIDTH = JBValue.UIInteger("Jujutsu.Graph.laneWidth", 16)
+        internal const val DEFAULT_ROW_HEIGHT = 22
         private val ROW_HEIGHT = JBValue.UIInteger("Jujutsu.Graph.rowHeight", 22)
         private val COMMIT_RADIUS = JBValue.UIInteger("Jujutsu.Graph.commitRadius", 4)
         internal val HORIZONTAL_PADDING = JBValue.UIInteger("Jujutsu.Graph.horizontalPadding", 4)
@@ -280,7 +281,7 @@ class JujutsuGraphAndDescriptionRenderer(
             val graphNode = this.graphNode ?: return HORIZONTAL_PADDING.get()
             val model = table.model as? JujutsuLogTableModel
                 ?: return HORIZONTAL_PADDING.get() + (graphNode.lane + 1) * LANE_WIDTH.get()
-            return graphTextStartX(row, model, graphNodes, edgeIndex(model))
+            return graphTextStartX(row, model, graphNodes, edgeIndex(model), height.coerceAtLeast(1))
         }
 
         override fun doLayout() {

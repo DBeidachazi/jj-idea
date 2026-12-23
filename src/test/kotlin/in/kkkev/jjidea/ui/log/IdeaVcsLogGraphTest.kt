@@ -113,6 +113,21 @@ class IdeaVcsLogGraphTest {
     }
 
     @Test
+    fun `graph width clears the rightmost painted lane on a wide graph`() {
+        // Six heads sharing one root force lanes 0..5, including a diagonal onto the outer lane.
+        val root = entry("root", immutable = true)
+        val heads = (0..5).map { i -> entry("h$i", "root", bookmarks = listOf(Bookmark("b$i"))) }
+        val nodes = CommitGraphBuilder().buildGraph(heads + root)
+        val rowHeight = 22
+        val width = graphPaintWidth(nodes, rowHeight)
+        val paintedRight = rightmostPaintedX(nodes, rowHeight)
+        val gap = JujutsuGraphAndDescriptionRenderer.HORIZONTAL_PADDING.get()
+        paintedRightmostLane(nodes) shouldBeGreaterThan 4
+        width shouldBeGreaterThan (paintedRight + gap).toInt()
+        (width - JujutsuGraphAndDescriptionRenderer.HORIZONTAL_PADDING.get()) shouldBeGreaterThan paintedRight.toInt()
+    }
+
+    @Test
     fun `two repositories with the same root change id stay distinct`() {
         val repoB = BRIDGE_TEST_REPO
         // Same stub repo is enough to prove ChangeKey scoping when ids differ; colliding ids

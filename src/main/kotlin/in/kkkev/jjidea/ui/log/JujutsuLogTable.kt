@@ -552,7 +552,7 @@ class JujutsuLogTable(
         if (modelCol != JujutsuLogTableModel.COLUMN_GRAPH_AND_DESCRIPTION) return null
         val frc = getFontMetrics(font).fontRenderContext
         val linkifier = IssueLinkifier(IssueNavigationConfiguration.getInstance(project))
-        val textStart = graphTextStartX(modelRow, logModel, graphNodes, edgeIndex())
+        val textStart = graphTextStartX(modelRow, logModel, graphNodes, edgeIndex(), rowHeight)
         val laidOut = LaidOutCell.forRow(
             entry,
             cellRect.width,
@@ -601,7 +601,7 @@ class JujutsuLogTable(
         val cellRect = getCellRect(row, col, false)
         val localX = point.x - cellRect.x
         val index = edgeIndex()
-        val textStart = graphTextStartX(modelRow, logModel, graphNodes, index)
+        val textStart = graphTextStartX(modelRow, logModel, graphNodes, index, rowHeight)
         if (localX >= textStart) return null
 
         val startX = JujutsuGraphAndDescriptionRenderer.HORIZONTAL_PADDING.get()
