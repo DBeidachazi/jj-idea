@@ -49,29 +49,33 @@ class CommitPickerPanelTest {
             private set
         var searchResult: List<LogEntry> = emptyList()
         var searchFailure: Throwable? = null
-        val repo: JujutsuRepository = mockk(relaxed = true)
-
-        init {
-            val logCache = mockk<LogCache>(relaxed = true)
-            every { logCache.all } returns emptyList()
-            val logService = object : LogService by mockk(relaxed = true) {
-                override fun getLog(
-                    revset: Revset,
-                    filePaths: List<FilePath>,
-                    limit: Int?,
-                    quiet: Boolean
-                ): Result<List<LogEntry>> {
-                    getLogCallCount++
-                    return searchFailure?.let { Result.failure(it) } ?: Result.success(searchResult)
-                }
+        private val fakeLogCache: LogCache = mockk(relaxed = true) {
+            every { all } returns emptyList()
+        }
+        private val fakeLogService: LogService = object : LogService by mockk(relaxed = true) {
+            override fun getLog(
+                revset: Revset,
+                filePaths: List<FilePath>,
+                limit: Int?,
+                quiet: Boolean
+            ): Result<List<LogEntry>> {
+                getLogCallCount++
+                return searchFailure?.let { Result.failure(it) } ?: Result.success(searchResult)
             }
-            every { repo.logCache } returns logCache
-            every { repo.logService } returns logService
+        }
+
+        // Delegate through an anonymous object so ChangeKey.hashCode()/equals() hit JVM identity
+        // instead of MockK's interceptor (which OOMs parsing Kotlin metadata on 10k entries).
+        val repo: JujutsuRepository = object : JujutsuRepository by mockk(relaxed = true) {
+            override val logCache: LogCache = fakeLogCache
+            override val logService: LogService = fakeLogService
         }
     }
 
     private fun waitUntil(condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 5_000
+        // PermanentGraphImpl takes ~4-6s (more under CI load / MockK ChangeKeys) on the 10k-entry
+        // parentless fixture in reloadFor; 5s was tuned for the old custom graph builder.
+        val deadline = System.currentTimeMillis() + 20_000
         while (!condition() && System.currentTimeMillis() < deadline) {
             UIUtil.dispatchAllInvocationEvents()
         }

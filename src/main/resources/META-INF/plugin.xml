@@ -50,6 +50,12 @@
   <depends>com.intellij.modules.platform</depends>
   <depends>com.intellij.modules.vcs</depends>
 
+  <dependencies>
+    <!-- Only intellij.platform.vcs.log.impl exists on both pre-253 (2025.1/2025.2 IC) and 253+
+         (2026.x); on 253+ it is visibility="public" and depends on vcs.log and vcs.log.graph.impl. -->
+    <module name="intellij.platform.vcs.log.impl"/>
+  </dependencies>
+
   <extensions defaultExtensionNs="com.intellij">
     <applicationService serviceImplementation="in.kkkev.jjidea.settings.JujutsuApplicationSettings"/>
     <projectService serviceImplementation="in.kkkev.jjidea.vcs.ignore.JujutsuIgnoreService"/>

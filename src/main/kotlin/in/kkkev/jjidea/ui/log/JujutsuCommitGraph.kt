@@ -1,23 +1,22 @@
 package `in`.kkkev.jjidea.ui.log
 
 import com.intellij.openapi.diagnostic.Logger
+import com.intellij.vcs.log.graph.PrintElement
 import `in`.kkkev.jjidea.jj.ChangeId
 import `in`.kkkev.jjidea.jj.ChangeIdentity
 import `in`.kkkev.jjidea.jj.ChangeKey
+import `in`.kkkev.jjidea.jj.LogEntry
 import `in`.kkkev.jjidea.ui.log.graph.ElidedAncestors
 import `in`.kkkev.jjidea.ui.log.graph.GraphEntry
-import `in`.kkkev.jjidea.ui.log.graph.IncrementalLayout
-import `in`.kkkev.jjidea.ui.log.graph.LayoutCalculatorImpl
+import `in`.kkkev.jjidea.ui.log.graph.IdeaVcsLogGraph
 import `in`.kkkev.jjidea.ui.log.graph.ParentState
-import `in`.kkkev.jjidea.ui.log.graph.RowLayout
+import `in`.kkkev.jjidea.util.PerfReport
 import `in`.kkkev.jjidea.util.measurePerf
 import java.awt.Color
 
 /*
- * Commit graph layout algorithm and rendering data structures.
- *
- * Uses LayoutCalculatorImpl for the core layout algorithm.
- * See docs/LOG_GRAPH_ALGORITHM.md for details.
+ * Commit graph layout using IntelliJ's official Git Log engine
+ * (`PermanentGraphImpl` + `VisibleGraph` / `SortType.Bek`).
  */
 
 /**
@@ -46,13 +45,53 @@ data class GraphNode(
      * Parents whose edge from this node bridges one or more filter-hidden commits (jj-idea-hlu3) -
      * drawn wavy. Always a subset of this node's laid-out parents.
      */
-    val elidedParents: Set<ChangeKey> = emptySet()
+    val elidedParents: Set<ChangeKey> = emptySet(),
+    /** Print elements from IntelliJ's [com.intellij.vcs.log.graph.VisibleGraph] for this row. */
+    val printElements: Collection<PrintElement> = emptyList(),
+    /** Working copy (`@`) is painted as IntelliJ's HEAD bullseye. */
+    val isWorkingCopy: Boolean = false
 ) {
     /** Always [lane]'s color - there is no case where a node's line color differs from its own
      * lane's, so this is derived rather than a separate field callers could pass out of sync with
      * [lane] (jj-idea-a0wp: [CommitGraphBuilder] used to carry its own byte-identical copy of
      * [JujutsuGraphAndDescriptionRenderer]'s lane palette just to compute this once). */
     val color: Color get() = JujutsuGraphAndDescriptionRenderer.colorForLane(lane)
+
+    /**
+     * [printElements] are freshly allocated by IntelliJ's graph on every layout, so they are
+     * excluded from equality: two layouts of the same commits must compare equal for append /
+     * relayout tests.
+     */
+    override fun equals(other: Any?) =
+        when {
+            this === other -> true
+            other !is GraphNode -> false
+            else ->
+                lane == other.lane &&
+                    parentLanes == other.parentLanes &&
+                    childLanes == other.childLanes &&
+                    passthroughLanes == other.passthroughLanes &&
+                    highlightColor == other.highlightColor &&
+                    unresolvedParents == other.unresolvedParents &&
+                    stubLane == other.stubLane &&
+                    longEdgeCapLanes == other.longEdgeCapLanes &&
+                    elidedParents == other.elidedParents &&
+                    isWorkingCopy == other.isWorkingCopy
+        }
+
+    override fun hashCode(): Int {
+        var result = lane
+        result = 31 * result + parentLanes.hashCode()
+        result = 31 * result + childLanes.hashCode()
+        result = 31 * result + passthroughLanes.hashCode()
+        result = 31 * result + (highlightColor?.hashCode() ?: 0)
+        result = 31 * result + unresolvedParents.hashCode()
+        result = 31 * result + (stubLane ?: 0)
+        result = 31 * result + longEdgeCapLanes.hashCode()
+        result = 31 * result + elidedParents.hashCode()
+        result = 31 * result + isWorkingCopy.hashCode()
+        return result
+    }
 }
 
 /**
@@ -67,50 +106,36 @@ interface GraphableEntry : ChangeIdentity {
 }
 
 /**
- * Builds graph layout for a list of commits.
+ * Builds graph layout for a list of commits using IntelliJ's official Git Log engine.
  *
- * Delegates to [LayoutCalculatorImpl] for the core algorithm, then converts
- * the result to [GraphNode] objects for rendering.
+ * Paging rebuilds the [com.intellij.vcs.log.graph.VisibleGraph] from every loaded commit so
+ * Bek ordering stays consistent. Same locking contract as before: one instance, one graph
+ * at a time, serialized by `UnifiedJujutsuLogDataLoader.mergeLock`.
  */
 class CommitGraphBuilder {
     private val log = Logger.getInstance(javaClass)
 
-    private val layoutCalculator = LayoutCalculatorImpl<ChangeKey>()
+    /** VisibleGraph row order from the last layout - table rows must follow this 1-to-1. */
+    var visibleOrder: List<ChangeKey> = emptyList()
+        private set
 
-    /**
-     * jj-idea-jnqi: a second, independent [IncrementalLayout] engine backing [appendGraph] -
-     * the append-only fast path `UnifiedJujutsuLogDataLoader`'s paged `loadMore()` uses.
-     * Separate from [layoutCalculator] (which stays the from-scratch path for every other
-     * caller: filtered views, rebase/commit-picker previews) because the two have
-     * incompatible state lifecycles - mixing calls into the same engine would make one
-     * silently invalidate the other.
-     *
-     * [buildGraph]'s unfiltered overload reseeds this automatically (reset + a full append)
-     * after every from-scratch layout, so a later [appendGraph] call always has a correct
-     * base - **this was missing in jnqi's initial version**, which made the first
-     * [appendGraph] after any load treat its delta as the entire log, silently dropping
-     * every earlier row's [GraphNode]. [resetIncremental] remains for callers that skip
-     * [buildGraph] entirely (e.g. an empty-repos short circuit) but still need to invalidate
-     * a prior sequence.
-     *
-     * This instance is not internally synchronized - like [LayoutCalculatorImpl], "one
-     * instance lays out one graph at a time" is a caller contract, not an enforced
-     * invariant. `UnifiedJujutsuLogDataLoader` is the only concurrent caller and must
-     * serialize every [buildGraph]/[appendGraph]/[resetIncremental] call on a given instance
-     * through the same lock (its `mergeLock`) - see that class's jj-idea-jnqi bugfix notes.
-     */
-    private val incrementalEngine = IncrementalLayout<ChangeKey>()
+    /** [VisibleGraph.recommendedWidth] from the last layout, in graph elements. */
+    var recommendedWidth: Int = 1
+        private set
 
-    /** [IncrementalLayout.operationCount] of the last [appendGraph] call - see that field's doc. */
-    val incrementalOperationCount: Long get() = incrementalEngine.operationCount
+    /** Rightmost painted lane across every row, so description text clears the whole graph. */
+    var paintedRightmostLane: Int = 0
+        private set
 
-    /**
-     * jj-idea-5syz: keys the incremental engine currently holds, and the elided (bridged) parents of its rows.
-     * Both track the engine exactly - replaced by [buildGraph]/[relayoutGraph], extended by [appendGraph],
-     * cleared by [resetIncremental] - so [GraphNode.elidedParents] survives every unfiltered path.
-     */
+    /** Kept for scale tests that previously counted incremental work. */
+    val incrementalOperationCount: Long get() = lastOperationCount
+
+    private var lastOperationCount: Long = 0
+
     private val loadedKeys = HashSet<ChangeKey>()
     private val elidedByKey = HashMap<ChangeKey, Set<ChangeKey>>()
+    private val accumulated = ArrayList<GraphableEntry>()
+    private val remappedParents = HashMap<ChangeKey, List<ChangeKey>>()
 
     /** Parent visits made by the last [remapExcluded] call - for the scale test. */
     var remapOperationCount: Long = 0
@@ -188,43 +213,37 @@ class CommitGraphBuilder {
     ): Map<ChangeKey, GraphNode> =
         log.measurePerf("graph-layout") { report ->
             report.count("rows", entries.size.toLong())
-            var elided: Map<ChangeKey, Set<ChangeKey>> = emptyMap()
-            val layout = if (entries === allEntries) {
+            val elided: Map<ChangeKey, Set<ChangeKey>>
+            val parentsOverride: Map<ChangeKey, List<ChangeKey>>
+            val allIds: Set<ChangeKey>
+            if (entries === allEntries) {
                 loadedKeys.clear()
                 entries.mapTo(loadedKeys) { it.key }
                 val (graphEntries, bridged) = remapExcluded(entries, loadedKeys::contains, bridges)
                 elidedByKey.clear()
                 elidedByKey += bridged
                 elided = bridged
-                // jj-idea-jnqi bugfix: the unfiltered layout runs on the incremental engine so a later
-                // appendGraph() call has a correct base to extend, instead of silently treating its first
-                // delta as the whole log (losing every previously-loaded row's GraphNode). Only for the
-                // unfiltered case - appendGraph()'s contract requires allIds to track entries' own ids
-                // exactly, which only holds there. jj-idea-2570.15: this is the layout, not a second pass.
-                incrementalEngine.reset()
-                val appended = incrementalEngine.append(graphEntries)
-                report.count("operations", incrementalEngine.operationCount)
-                appended
+                remappedParents.clear()
+                graphEntries.forEach { remappedParents[it.current] = it.parents }
+                parentsOverride = remappedParents
+                allIds = loadedKeys
+                accumulated.clear()
+                accumulated.addAll(entries)
             } else {
-                // Filtered (e.g. UnifiedJujutsuLogPanel's own instance): leaves incrementalEngine untouched.
-                // jj-idea-hlu3: re-point each visible entry at its nearest visible ancestors. Recomputed
-                // from scratch on every call (filter change or on-demand row load), never patched.
-                val allIds = allEntries.mapTo(HashSet()) { it.key }
                 val visibleIds = entries.mapTo(HashSet()) { it.key }
+                allIds = allEntries.mapTo(HashSet()) { it.key }
                 val parentsByKey = allEntries.associate { it.key to it.parentKeys }
-                // jj-idea-5syz: an unloaded (revset-excluded) parent's own "parents" are its bridge targets
                 val remap = ElidedAncestors(
                     entries.map { it.key },
                     { parentsByKey[it] ?: bridges[it] }
                 ) { it in visibleIds }
                 report.count("elided-remap-operations", remap.operationCount)
                 elided = remap.elided
-                val graphEntries = entries.map { GraphEntry(it.key, remap.effectiveParents[it.key] ?: it.parentKeys) }
-                val calculated = layoutCalculator.calculate(graphEntries, allIds)
-                report.count("operations", layoutCalculator.operationCount)
-                calculated
+                parentsOverride = entries.associate { entry ->
+                    entry.key to (remap.effectiveParents[entry.key] ?: entry.parentKeys)
+                }
             }
-            layout.rows.associate { it.id to it.toGraphNode(elided[it.id].orEmpty()) }
+            layoutToNodes(entries, parentsOverride, allIds, elided, report)
         }
 
     /**
@@ -237,24 +256,17 @@ class CommitGraphBuilder {
     fun relayoutGraph(
         entries: List<GraphableEntry>,
         bridges: Map<ChangeKey, List<ChangeKey>> = emptyMap()
-    ): Map<ChangeKey, GraphNode> =
-        log.measurePerf("graph-layout-replace") { report ->
-            report.count("rows", entries.size.toLong())
-            loadedKeys.clear()
-            entries.mapTo(loadedKeys) { it.key }
-            val (graphEntries, bridged) = remapExcluded(entries, loadedKeys::contains, bridges)
-            elidedByKey.clear()
-            elidedByKey += bridged
-            val layout = incrementalEngine.replace(graphEntries)
-            report.count("operations", incrementalEngine.operationCount)
-            layout.rows.associate { it.id to it.toGraphNode() }
-        }
+    ): Map<ChangeKey, GraphNode> = buildGraph(entries, bridges)
 
     /** Discards [appendGraph]'s accumulated state - see that field's doc. */
     fun resetIncremental() {
-        incrementalEngine.reset()
         loadedKeys.clear()
         elidedByKey.clear()
+        accumulated.clear()
+        remappedParents.clear()
+        visibleOrder = emptyList()
+        recommendedWidth = 1
+        paintedRightmostLane = 0
     }
 
     /**
@@ -278,24 +290,83 @@ class CommitGraphBuilder {
     ): Map<ChangeKey, GraphNode> =
         log.measurePerf("graph-layout-append") { report ->
             report.count("delta", delta.size.toLong())
+            // Rebuild from every loaded commit so Bek ordering stays consistent after a page.
+            accumulated.addAll(delta)
             delta.mapTo(loadedKeys) { it.key }
-            val (graphEntries, bridged) = remapExcluded(delta, loadedKeys::contains, bridges)
+            val (graphEntries, bridged) = remapExcluded(accumulated, loadedKeys::contains, bridges)
             elidedByKey += bridged
-            val layout = incrementalEngine.append(graphEntries)
-            report.count("operations", incrementalEngine.operationCount)
-            layout.rows.associate { it.id to it.toGraphNode() }
+            remappedParents.clear()
+            graphEntries.forEach { remappedParents[it.current] = it.parents }
+            layoutToNodes(accumulated, remappedParents, loadedKeys, elidedByKey, report)
         }
 
-    private fun RowLayout<ChangeKey>.toGraphNode(
-        elidedParents: Set<ChangeKey> = elidedByKey[id].orEmpty()
-    ) = GraphNode(
-        lane = lane,
-        parentLanes = parentLanes,
-        childLanes = childLanes,
-        passthroughLanes = passthroughLanes,
-        unresolvedParents = unresolvedParents,
-        stubLane = stubLane,
-        longEdgeCapLanes = longEdgeCapLanes,
-        elidedParents = elidedParents
-    )
+    fun orderEntries(entries: List<LogEntry>): List<LogEntry> {
+        if (visibleOrder.isEmpty() || entries.isEmpty()) return entries
+        val byKey = entries.associateBy { it.key }
+        val ordered = visibleOrder.mapNotNull { byKey[it] }
+        if (ordered.size == entries.size) return ordered
+        val seen = ordered.mapTo(HashSet()) { it.key }
+        return ordered + entries.filter { it.key !in seen }
+    }
+
+    private fun layoutToNodes(
+        entries: List<GraphableEntry>,
+        parentsOverride: Map<ChangeKey, List<ChangeKey>>,
+        allIds: Set<ChangeKey>,
+        elided: Map<ChangeKey, Set<ChangeKey>>,
+        report: PerfReport
+    ): Map<ChangeKey, GraphNode> {
+        val layout = IdeaVcsLogGraph.layout(
+            entries,
+            parentsOf = { entry -> parentsOverride[entry.key] ?: entry.parentKeys }
+        )
+        lastOperationCount = entries.size.toLong() + layout.nodes.size
+        report.count("operations", lastOperationCount)
+        visibleOrder = layout.order
+        recommendedWidth = layout.recommendedWidth
+        paintedRightmostLane = layout.nodes.values.maxOfOrNull { node ->
+            node.printElements.maxOfOrNull { element ->
+                val other = (element as? com.intellij.vcs.log.graph.EdgePrintElement)?.positionInOtherRow
+                    ?: element.positionInCurrentRow
+                maxOf(element.positionInCurrentRow, other)
+            } ?: node.lane
+        } ?: 0
+        val loaded = entries.mapTo(HashSet()) { it.key }
+        val entriesByKey = entries.associateBy { it.key }
+        val rowOf = HashMap<ChangeKey, Int>(layout.order.size * 2)
+        layout.order.forEachIndexed { index, key -> rowOf[key] = index }
+        val capsByParent = HashMap<ChangeKey, MutableMap<ChangeKey, Int>>()
+        for ((key, idea) in layout.nodes) {
+            val entry = entriesByKey.getValue(key)
+            val parents = parentsOverride[key] ?: entry.parentKeys
+            val row = rowOf[key] ?: -1
+            for (parent in parents) {
+                val parentRow = rowOf[parent] ?: -1
+                if (row >= 0 && parentRow - row >= 30) {
+                    capsByParent.getOrPut(parent) { HashMap() }[key] =
+                        idea.longEdgeCapLanes[key] ?: layout.nodes[parent]?.lane ?: idea.lane
+                }
+            }
+        }
+        return layout.nodes.mapValues { (key, idea) ->
+            val entry = entriesByKey.getValue(key)
+            val parents = parentsOverride[key] ?: entry.parentKeys
+            val unresolved = LinkedHashMap<ChangeKey, ParentState>()
+            for (parent in parents) {
+                if (parent in loaded) continue
+                unresolved[parent] = if (parent in allIds) ParentState.HIDDEN else ParentState.NOT_LOADED
+            }
+            GraphNode(
+                lane = idea.lane,
+                parentLanes = idea.parentLanes,
+                childLanes = idea.childLanes,
+                passthroughLanes = idea.passthroughLanes,
+                longEdgeCapLanes = capsByParent[key].orEmpty() + idea.longEdgeCapLanes,
+                unresolvedParents = unresolved,
+                elidedParents = elided[key].orEmpty(),
+                printElements = idea.printElements,
+                isWorkingCopy = (entry as? LogEntry)?.isWorkingCopy == true
+            )
+        }
+    }
 }

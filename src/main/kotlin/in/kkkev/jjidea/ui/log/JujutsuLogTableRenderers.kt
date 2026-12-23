@@ -274,15 +274,63 @@ internal fun graphTextStartX(
     row: Int,
     model: JujutsuLogTableModel,
     graphNodes: Map<ChangeKey, GraphNode>,
-    index: GraphEdgeIndex
+    index: GraphEdgeIndex,
+    rowHeight: Int = JujutsuGraphAndDescriptionRenderer.DEFAULT_ROW_HEIGHT
 ): Int {
     val entry = model.getEntry(row) ?: return JujutsuGraphAndDescriptionRenderer.HORIZONTAL_PADDING.get()
-    graphNodes[entry.key] ?: return JujutsuGraphAndDescriptionRenderer.HORIZONTAL_PADDING.get()
-    val laneWidth = JujutsuGraphAndDescriptionRenderer.LANE_WIDTH.get()
-    val horizontalPadding = JujutsuGraphAndDescriptionRenderer.HORIZONTAL_PADDING.get()
+    val node = graphNodes[entry.key] ?: return JujutsuGraphAndDescriptionRenderer.HORIZONTAL_PADDING.get()
+    if (node.printElements.isEmpty() && index.rightmostLane(row) < 0) {
+        return JujutsuGraphAndDescriptionRenderer.HORIZONTAL_PADDING.get()
+    }
+    return graphPaintWidth(graphNodes, rowHeight)
+}
 
-    val rightmostLane = index.rightmostLane(row)
-    return horizontalPadding + (rightmostLane + 1) * laneWidth
+/**
+ * Width of the graph gutter for [rowHeight], matching [com.intellij.vcs.log.paint.SimpleGraphCellPainter]:
+ * the rightmost lane center plus the node radius, then a gap before the lock icon and change id.
+ */
+internal fun graphPaintWidth(graphNodes: Map<ChangeKey, GraphNode>, rowHeight: Int): Int {
+    val padding = JujutsuGraphAndDescriptionRenderer.HORIZONTAL_PADDING.get()
+    val paintedRight = rightmostPaintedX(graphNodes, rowHeight)
+    val gap = padding.toDouble()
+    return kotlin.math.ceil(padding + paintedRight + gap).toInt()
+}
+
+/**
+ * Rightmost painted x of any print element, in the painter's coordinate space before padding.
+ * Includes `HeadNodePainter`'s working-copy bullseye outer radius (1.5x normal circle radius)
+ * plus selected stroke allowance, and never shrinks below the full `(rightmost + 1)` lane width.
+ */
+internal fun rightmostPaintedX(graphNodes: Map<ChangeKey, GraphNode>, rowHeight: Int): Double {
+    val laneWidth = com.intellij.vcs.log.paint.PaintParameters.getElementWidth(rowHeight)
+    val radius = com.intellij.vcs.log.paint.PaintParameters.getCircleRadius(rowHeight)
+    val selectedExtraRadius = (
+        com.intellij.vcs.log.paint.PaintParameters.getSelectedLineThickness(rowHeight) -
+            com.intellij.vcs.log.paint.PaintParameters.getLineThickness(rowHeight)
+    ) / 2.0
+    val headOuterRadius = radius * 1.5 + selectedExtraRadius
+    val rightmost = paintedRightmostLane(graphNodes)
+    val nodeRight = rightmost * laneWidth + laneWidth / 2.0 + headOuterRadius
+    val laneRight = (rightmost + 1) * laneWidth
+    return maxOf(nodeRight, laneRight)
+}
+
+@Volatile
+private var paintedLaneCache: Pair<Map<ChangeKey, GraphNode>, Int>? = null
+
+internal fun paintedRightmostLane(graphNodes: Map<ChangeKey, GraphNode>): Int {
+    paintedLaneCache?.let { (cachedNodes, cachedLane) ->
+        if (cachedNodes === graphNodes) return cachedLane
+    }
+    val lane = graphNodes.values.maxOfOrNull { node ->
+        node.printElements.maxOfOrNull { element ->
+            val other = (element as? com.intellij.vcs.log.graph.EdgePrintElement)?.positionInOtherRow
+                ?: element.positionInCurrentRow
+            maxOf(element.positionInCurrentRow, other)
+        } ?: node.lane
+    } ?: 0
+    paintedLaneCache = graphNodes to lane
+    return lane
 }
 
 /**

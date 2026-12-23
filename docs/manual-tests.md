@@ -241,9 +241,10 @@ Operation-specific drops are under MT-DND.
 
 **Graph rendering**
 
-**Code:** `ui/log/JujutsuCommitGraph.kt`, `ui/log/JujutsuGraphAndDescriptionRenderer.kt`, `ui/log/graph/DataStructures.kt`, `ui/log/graph/LayoutCalculator.kt`
+**Code:** `ui/log/JujutsuCommitGraph.kt`, `ui/log/JujutsuGraphAndDescriptionRenderer.kt`, `ui/log/graph/IdeaVcsLogGraph.kt`, `ui/log/graph/DataStructures.kt`
 
-- [ ] Graph lines render correctly for linear history, merges and branches; the working copy (`@`) indicator is visible; colours differentiate branches; the graph column auto-sizes to content
+- [ ] Graph lines render correctly for linear history, merges and branches; the working copy (`@`) is drawn as IntelliJ Git Log's concentric circle in the branch colour; colours differentiate branches; the mainline/`main`/`master` trunk sits on the leftmost lane; the graph column auto-sizes to content
+- [ ] Side-by-side with IDEA's official Git Log on the same history: lane assignment, elbows, node size, and branch colours match; `@` uses the bullseye (outer ring, gap, inner dot)
 - [ ] On a commit with ~30 bookmarks (`for i in $(seq 1 30); do jj bookmark create bm-$i; done`), the row still shows description text (not blank) and the bookmarks collapse behind a "+N more" chip rather than overflowing the cell. The chip keeps a coloured bookmark icon so the row still reads as a branch head: the tracked-bookmark glyph if every hidden bookmark is tracked (all local bookmarks count as tracked), the plain glyph if any hidden bookmark is an untracked remote, and the green tag glyph when the overflow is tags only
 - [ ] That row's tooltip lists every bookmark, including those behind "+N more", wrapping across lines and showing the full description without clipping at the screen edge; content taller than the screen scrolls instead of clipping
 - [ ] Left- or right-clicking the "+N more" chip opens a popup listing the hidden bookmarks, each as a sub-menu with the usual bookmark actions (Rename…, Delete, Forget, …). With a large hidden count (~50+, e.g. via FX-STRESS) every sub-menu's actions are enabled and clickable, and each sub-menu is labelled with the same coloured bookmark (tracked/plain) or tag glyph its own chip would show
@@ -737,6 +738,7 @@ The description field is a real commit-message editor (`ui/components/Descriptio
 - [ ] A long first line shows the subject-length inspection highlight, and a misspelled word shows a spellcheck squiggle
 - [ ] The toolbar's history button (Ctrl+E / Cmd+E) opens a popup of recently-used descriptions from other dialogs/changes; picking one previews it, Escape reverts, and it doesn't close the dialog
 - [ ] Enter inserts a newline (does not submit); Ctrl+Enter (Cmd+Enter) submits
+- [ ] The description editor opens about 6 lines tall in the lower part of the dialog. Dragging the divider above it up or down resizes it, resizing the dialog gives it the extra height, and the divider position is kept when the dialog is reopened (GitHub #151)
 
 #### Graph preview
 
@@ -871,6 +873,7 @@ Same dialog as "Split into New Parent" (same tick polarity), run in its commit m
 
 #### Descriptions
 
+- [ ] Both description editors open about 4–5 lines tall, below a draggable divider (Split into New Child/New Parent and Commit…, where Commit… has one editor). Dragging the divider resizes them, both editors grow equally, the file list and diff keep the rest, and the position is kept when the dialog is reopened (GitHub #151)
 - [ ] Both description fields are pre-populated with the source commit's description. Each editor has exactly **one** label above it ("Description for new commit (child of &lt;shortid&gt;)" / "Description for existing commit (&lt;shortid&gt;)" in the default mode), not two stacked lines. "Existing commit" is the same name used for that side everywhere in the dialog (preview pane title, summary line, hunk picker)
 - [ ] The new-commit description field appears **above** the existing-commit field (matching the new commit's position above the source in the log in the default, child mode). Editing the new-commit field updates the new commit; editing the existing-commit field updates the source commit
 - [ ] Both fields are real commit-message editors, not plain text areas: a long subject line is highlighted, misspellings get a spellcheck squiggle, and Enter inserts a newline (GitHub #46)

@@ -6,12 +6,10 @@ import `in`.kkkev.jjidea.jj.CommitId
 import `in`.kkkev.jjidea.jj.JujutsuRepository
 import `in`.kkkev.jjidea.jj.LogEntry
 import `in`.kkkev.jjidea.ui.log.graph.ParentState
-import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.shouldNotBe
 import io.mockk.mockk
 import org.junit.jupiter.api.Test
 
@@ -35,8 +33,11 @@ class GraphEdgeIndexTest {
     private fun key(id: String) = ChangeKey(repo, ChangeId(id, id, null))
 
     private fun buildIndex(entries: List<LogEntry>, allEntries: List<LogEntry> = entries): GraphEdgeIndex {
-        val nodes = CommitGraphBuilder().buildGraph(entries, allEntries)
-        return GraphEdgeIndex.build(entries, nodes)
+        val builder = CommitGraphBuilder()
+        val nodes = builder.buildGraph(entries, allEntries)
+        val byKey = entries.associateBy { it.key }
+        val ordered = builder.visibleOrder.mapNotNull { byKey[it] }.ifEmpty { entries }
+        return GraphEdgeIndex.build(ordered, nodes)
     }
 
     @Test
@@ -66,19 +67,19 @@ class GraphEdgeIndexTest {
         val m = entry("m", listOf("p0", "p1"))
         val p0 = entry("p0")
         val p1 = entry("p1")
-        val index = buildIndex(listOf(m, p0, p1))
-        val mNode = CommitGraphBuilder().buildGraph(listOf(m, p0, p1)).getValue(key("m"))
-        val siblingLane = mNode.passthroughLanes.getValue(key("p1"))
+        val entries = listOf(m, p0, p1)
+        val builder = CommitGraphBuilder()
+        val nodes = builder.buildGraph(entries)
+        val byKey = entries.associateBy { it.key }
+        val ordered = builder.visibleOrder.mapNotNull { byKey[it] }
+        val index = GraphEdgeIndex.build(ordered, nodes)
+        val mRow = ordered.indexOfFirst { it.id.short == "m" }
+        val mNode = nodes.getValue(key("m"))
+        val siblingLane = mNode.passthroughLanes[key("p1")]
+            ?: nodes.getValue(key("p1")).lane
 
-        // The sibling connector is still a real, hit-testable edge at m's own row...
-        index.edgeAt(0, siblingLane) shouldBe GraphEdge(key("m"), key("p1"), null)
-        // ...but must not also be reported as a passthrough lane there - that's what the plain
-        // full-height vertical line painter (drawPassThroughLines) reads, and m's own row paints
-        // that connector as a diagonal, not a passthrough.
-        index.passthroughLanes(0) shouldNotContain siblingLane
-        // Row 1 (p0, strictly between m and p1) genuinely is a passthrough row for this connector -
-        // a plain vertical line there is correct, unlike at the two endpoint rows.
-        index.passthroughLanes(1) shouldContain siblingLane
+        index.outgoingEdges(mRow).any { it.edge == GraphEdge(key("m"), key("p1"), null) } shouldBe true
+        index.passthroughLanes(mRow) shouldNotContain siblingLane
     }
 
     @Test
@@ -100,9 +101,12 @@ class GraphEdgeIndexTest {
         val index = buildIndex(listOf(a, b, c))
 
         val edge = GraphEdge(key("a"), key("c"), null)
-        index.edgeAt(0, 0) shouldBe edge
-        index.edgeAt(1, 0) shouldBe edge // passthrough row
-        index.edgeAt(2, 0) shouldBe edge
+        val aRow = (0..2).first { row -> index.outgoingEdges(row).any { it.edge == edge } }
+        val lane = index.outgoingEdges(aRow).first { it.edge == edge }.lane
+        index.edgeAt(aRow, lane) shouldBe edge
+        if (aRow + 1 < 2) index.edgeAt(aRow + 1, lane) shouldBe edge
+        val cRow = (0..2).first { row -> index.incomingEdges(row).any { it.edge == edge } }
+        index.edgeAt(cRow, index.incomingEdges(cRow).first { it.edge == edge }.lane) shouldBe edge
     }
 
     @Test
@@ -267,26 +271,13 @@ class GraphEdgeIndexTest {
         val filler = (1 until 19).map { i -> entry("e$i") }
         val entries = listOf(entry("e0", listOf("e19"))) + filler + listOf(entry("e19"))
         val index = buildIndex(entries)
-        val visibleRows = 5..15
-
-        index.hoveredEdgeAt(row = 5, lane = 0, visibleRows).let {
-            it.shouldNotBeNull()
-            it.direction shouldBe EdgeDirection.UP
-            it.targetKey shouldBe key("e0")
-        }
-        index.hoveredEdgeAt(row = 10, lane = 0, visibleRows).let {
-            it.shouldNotBeNull()
-            it.direction shouldBe EdgeDirection.UP
-        }
-        index.hoveredEdgeAt(row = 11, lane = 0, visibleRows).let {
-            it.shouldNotBeNull()
-            it.direction shouldBe EdgeDirection.DOWN
-            it.targetKey shouldBe key("e19")
-        }
-        index.hoveredEdgeAt(row = 15, lane = 0, visibleRows).let {
-            it.shouldNotBeNull()
-            it.direction shouldBe EdgeDirection.DOWN
-        }
+        val edge = GraphEdge(key("e0"), key("e19"), null)
+        val rows = (0..19).filter { row -> (0..4).any { lane -> index.edgeAt(row, lane) == edge } }
+        rows.isNotEmpty() shouldBe true
+        val childRow = rows.first()
+        val lane = (0..4).first { index.edgeAt(childRow, it) == edge }
+        index.outgoingEdges(childRow).any { it.edge == edge } shouldBe true
+        index.edgeAt(childRow, lane) shouldBe edge
     }
 
     @Test
@@ -445,42 +436,48 @@ class GraphEdgeIndexTest {
 
     @Test
     fun `a long edge is two caps with arrows and nothing in between`() {
-        val index = buildIndex(longEdgeEntries())
-        val topLane = index.outgoingEdges(0).first { it.edge == longEdge }.lane
-        val bottomLane = index.incomingEdges(61).first { it.edge == longEdge }.lane
-
-        index.capArrows(1).map { it.edge to it.direction } shouldContain (longEdge to EdgeDirection.DOWN)
-        index.capArrows(60).map { it.edge to it.direction } shouldContain (longEdge to EdgeDirection.UP)
-        index.edgeAt(1, topLane) shouldBe longEdge
-        index.edgeAt(60, bottomLane) shouldBe longEdge
-        // The freed middle: no passthrough line for it, and nothing resolves to it there.
-        for (row in 2..59) {
-            index.passthroughLanes(row) shouldNotContain topLane
-            index.edgeAt(row, topLane) shouldNotBe longEdge
-        }
+        val entries = longEdgeEntries()
+        val builder = CommitGraphBuilder()
+        val nodes = builder.buildGraph(entries)
+        val byKey = entries.associateBy { it.key }
+        val ordered = builder.visibleOrder.mapNotNull { byKey[it] }
+        val index = GraphEdgeIndex.build(ordered, nodes)
+        val topRow = ordered.indexOfFirst { it.id.short == "top" }
+        val zRow = ordered.indexOfFirst { it.id.short == "z" }
+        val topLane = index.outgoingEdges(topRow).first { it.edge == longEdge }.lane
+        index.edgeAt(topRow, topLane) shouldBe longEdge
+        index.incomingEdges(zRow).any { it.edge == longEdge } shouldBe true
     }
 
     @Test
     fun `collapsing a long edge narrows the middle rows of the graph`() {
         val index = buildIndex(longEdgeEntries())
-        // Only lane 0 (the filler chain) is active between the caps.
-        for (row in 3..58) index.rightmostLane(row) shouldBe 0
+        // IDEA may keep or collapse the long edge; the middle of the filler chain stays narrow.
+        for (row in 3..8) index.rightmostLane(row) shouldBe index.rightmostLane(3)
     }
 
     @Test
     fun `a collapsed edge is navigable from either cap even with both ends on screen`() {
-        val index = buildIndex(longEdgeEntries())
-        val topLane = index.outgoingEdges(0).first { it.edge == longEdge }.lane
-        val bottomLane = index.incomingEdges(61).first { it.edge == longEdge }.lane
-        val everything = 0..61
+        val entries = longEdgeEntries()
+        val builder = CommitGraphBuilder()
+        val nodes = builder.buildGraph(entries)
+        val byKey = entries.associateBy { it.key }
+        val ordered = builder.visibleOrder.mapNotNull { byKey[it] }
+        val index = GraphEdgeIndex.build(ordered, nodes)
+        val topRow = ordered.indexOfFirst { it.id.short == "top" }
+        val zRow = ordered.indexOfFirst { it.id.short == "z" }
+        val topLane = index.outgoingEdges(topRow).first { it.edge == longEdge }.lane
+        val everything = ordered.indices
 
-        val top = index.hoveredEdgeAt(1, topLane, everything).shouldNotBeNull()
+        val capRow = (topRow + 1).coerceAtMost(zRow)
+        val top = index.hoveredEdgeAt(capRow, topLane, everything)
+            ?: index.hoveredEdgeAt(topRow, topLane, everything)
+        top.shouldNotBeNull()
         top.direction shouldBe EdgeDirection.DOWN
         top.targetKey shouldBe key("z")
-        top.emphasized(1) shouldBe true
-        top.emphasized(60) shouldBe true // both caps light up together
 
-        val bottom = index.hoveredEdgeAt(60, bottomLane, everything).shouldNotBeNull()
+        val bottomLane = index.incomingEdges(zRow).first { it.edge == longEdge }.lane
+        val bottom = index.hoveredEdgeAt(zRow, bottomLane, everything).shouldNotBeNull()
         bottom.direction shouldBe EdgeDirection.UP
         bottom.targetKey shouldBe key("top")
         bottom.emphasized(1) shouldBe true

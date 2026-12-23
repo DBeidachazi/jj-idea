@@ -590,7 +590,7 @@ class JujutsuLogTable(
         if (modelCol != JujutsuLogTableModel.COLUMN_GRAPH_AND_DESCRIPTION) return null
         val frc = getFontMetrics(font).fontRenderContext
         val linkifier = IssueLinkifier(IssueNavigationConfiguration.getInstance(project))
-        val textStart = graphTextStartX(modelRow, logModel, graphNodes, edgeIndex())
+        val textStart = graphTextStartX(modelRow, logModel, graphNodes, edgeIndex(), rowHeight)
         val laidOut = LaidOutCell.forRow(
             entry,
             cellRect.width,
@@ -639,7 +639,7 @@ class JujutsuLogTable(
         val cellRect = getCellRect(row, col, false)
         val localX = point.x - cellRect.x
         val index = edgeIndex()
-        val textStart = graphTextStartX(modelRow, logModel, graphNodes, index)
+        val textStart = graphTextStartX(modelRow, logModel, graphNodes, index, rowHeight)
         if (localX >= textStart) return null
 
         val startX = JujutsuGraphAndDescriptionRenderer.HORIZONTAL_PADDING.get()
@@ -1460,6 +1460,21 @@ class JujutsuLogTableModel : AbstractTableModel() {
      * Used by the panel to recompute the graph layout for the visible subset.
      */
     fun getFilteredEntries(): List<LogEntry> = filteredEntries.toList()
+
+    /** Reorders the currently visible rows to [order] (VisibleGraph / Bek order). */
+    fun reorderFiltered(order: List<ChangeKey>) {
+        if (order.isEmpty() || filteredEntries.isEmpty()) return
+        val byKey = filteredEntries.associateBy { it.key }
+        val reordered = order.mapNotNull { byKey[it] }
+        if (reordered.size != filteredEntries.size) return
+        if (reordered.map { it.key } == filteredEntries.map { it.key }) return
+        filteredEntries.clear()
+        filteredEntries.addAll(reordered)
+        filteredRowByKey = buildMap(filteredEntries.size) {
+            filteredEntries.forEachIndexed { row, entry -> put(entry.key, row) }
+        }
+        fireTableDataChanged()
+    }
 
     /**
      * Update the table with new log entries.
