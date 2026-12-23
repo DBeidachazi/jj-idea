@@ -42,6 +42,13 @@ object DateTimeFormatter {
         runCatching { DateFormatUtil.formatPrettyDateTime(instant.toEpochMilliseconds()) }
             .getOrElse { instant.toString() }
 
+    /** Date only in `yyyy-MM-dd` (no time such as `12:00 AM`), used in the Annotate gutter. */
+    fun formatDate(instant: Instant): String = java.time.Instant
+        .ofEpochMilli(instant.toEpochMilliseconds())
+        .atZone(java.time.ZoneId.systemDefault())
+        .toLocalDate()
+        .toString()
+
     /**
      * Check if two timestamps are on the same day.
      */

@@ -26,8 +26,8 @@ data class JujutsuSettingsState(
     var workingCopyAutoOpened: Boolean = false,
     // jj-idea-tknb: off-switch for the log row hover tooltip - also gates the bookmarks panel's
     // row tooltip as of jj-idea-uyu9 (displayed as "Hover Tooltips", not "Commit Tooltips", to
-    // match). Field name kept as-is to avoid churning already-persisted settings XML.
-    var showLogHoverTooltip: Boolean = true,
+    // Defaults to false so hovering rows stays clean like IDEA's native Git Log.
+    var showLogHoverTooltip: Boolean = false,
     // jj-idea-eyf1: off-switch for alternating-row striping in log/picker tables.
     // Defaults to false for a clean uniform background matching IDEA's native Git Log.
     var stripedLogRows: Boolean = false,

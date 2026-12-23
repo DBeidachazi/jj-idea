@@ -182,7 +182,7 @@ class TruncatingLeftRightLayout : JPanel(BorderLayout(0, 0)) {
         isOpaque = true
         left.isOpaque = false
         right.isOpaque = false
-        right.drawRefPills = true
+        right.drawRefPills = false
         right.border = JBUI.Borders.emptyRight(4)
         add(left, BorderLayout.CENTER)
         add(right, BorderLayout.EAST)

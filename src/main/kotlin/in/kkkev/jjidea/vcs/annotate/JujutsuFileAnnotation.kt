@@ -241,7 +241,7 @@ class JujutsuFileAnnotation(
         "author-instant",
         JujutsuBundle.message("annotation.aspect.authordate"),
         true,
-        { it.authorTimestamp?.let(DateTimeFormatter::formatAbsolute) }
+        { it.authorTimestamp?.let(DateTimeFormatter::formatDate) }
     )
 
     private inner class DescriptionAspect : Aspect(

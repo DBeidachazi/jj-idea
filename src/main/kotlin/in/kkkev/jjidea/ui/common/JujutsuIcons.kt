@@ -9,6 +9,9 @@ object JujutsuIcons {
     private val CONTRAST_GREY = JBColor(Color(0xebecf0), Color(0x43454a))
     private val RED = JBColor(Color(0xFF0000), Color(0xFF6464))
     private val GREEN = JBColor(Color(0x498C38), Color(0x59A869))
+    private val LABEL_GREEN = JBColor(Color(0x2A9244), Color(0x3FB950))
+    private val LABEL_PURPLE = JBColor(Color(0x8E5EA2), Color(0xB07FD6))
+    private val LABEL_AMBER = JBColor(Color(0x9A7420), Color(0xC9A255))
 
     private fun load(path: String) = SvgIcon.load(path, javaClass)
 
@@ -92,4 +95,26 @@ object JujutsuIcons {
 
     @JvmField
     val Repo: Icon = strokeFillIcon("/icons/repo.svg", GREY, CONTRAST_GREY)
+
+    /** IDEA Git Log style hollow tilted tag icon for local-only bookmarks. */
+    @JvmField
+    val LabelLocal: Icon = strokeFillIcon("/icons/labelLocal.svg", LABEL_GREEN)
+
+    /** IDEA Git Log style hollow tilted tag icon for remote-only bookmarks. */
+    @JvmField
+    val LabelRemote: Icon = strokeFillIcon("/icons/labelRemote.svg", LABEL_PURPLE)
+
+    /** IDEA Git Log style stacked purple+green tilted tag icon for synced local+remote bookmarks. */
+    @JvmField
+    val LabelLocalRemote: Icon = load("/icons/labelLocalRemote.svg").recolored(
+        mapOf(
+            "remote" to ("stroke" to LABEL_PURPLE),
+            "local" to ("stroke" to LABEL_GREEN),
+            "local-fill" to ("fill" to LABEL_GREEN)
+        )
+    )
+
+    /** IDEA Git Log style hollow tilted tag icon for tags. */
+    @JvmField
+    val LabelTag: Icon = strokeFillIcon("/icons/labelTag.svg", LABEL_AMBER)
 }

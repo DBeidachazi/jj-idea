@@ -24,20 +24,18 @@ import javax.swing.JTable
 
 /**
  * Renderer for the Author and Committer columns.
- * Uses calm neutral gray matching IDEA's native Git Log; only shows subtle underline hint on hover
- * while preserving left-click mailto and right-click author filter actions.
+ * Renders as plain muted gray text matching IDEA's native Git Log (no mailto hover underline or email tooltip).
  */
 class UserCellRenderer : TextTableCellRenderer<VcsUser>() {
     override fun render(value: VcsUser) {
-        val styleBits = (if (isWorkingCopyRow) Font.BOLD else 0) or
-            (if (isHoveredLinkCell) SimpleTextAttributes.STYLE_UNDERLINE else 0)
-        val attrs = when {
-            isSelectedRow -> SimpleTextAttributes(styleBits, null)
-            isHoveredLinkCell -> SimpleTextAttributes(styleBits, JBUI.CurrentTheme.Link.Foreground.HOVERED)
-            else -> SimpleTextAttributes(styleBits, NamedColorUtil.getInactiveTextColor())
+        val styleBits = if (isWorkingCopyRow) Font.BOLD else 0
+        val attrs = if (isSelectedRow) {
+            SimpleTextAttributes(styleBits, null)
+        } else {
+            SimpleTextAttributes(styleBits, NamedColorUtil.getInactiveTextColor())
         }
         append(value.name, attrs)
-        toolTipText = value.email
+        toolTipText = null
     }
 }
 
@@ -241,15 +239,15 @@ fun cappedDecorations(
 private fun TextCanvas.overflowChip(entry: LogEntry, hidden: List<RefChip>) {
     val hiddenBookmarks = hidden.mapNotNull { it.ref as? Bookmark }
     val iconRef = when {
-        hiddenBookmarks.isEmpty() -> JujutsuIcons::Tag
-        hiddenBookmarks.all { !it.isRemote || it.tracked } -> JujutsuIcons::BookmarkTracked
-        else -> JujutsuIcons::Bookmark
+        hiddenBookmarks.isEmpty() -> JujutsuIcons::LabelTag
+        hiddenBookmarks.all { it.isRemote } -> JujutsuIcons::LabelRemote
+        else -> JujutsuIcons::LabelLocal
     }
-    val color = if (hiddenBookmarks.isEmpty()) JujutsuColors.TAG else JujutsuColors.BOOKMARK
     linked(refUri(entry, "overflow", "overflow")) {
         smaller {
             appendUnbreakable {
-                colored(color) { append(icon(iconRef)) }
+                append(icon(iconRef))
+                append(" ")
                 grey { append(JujutsuBundle.message("log.decorations.overflow", hidden.size)) }
             }
         }

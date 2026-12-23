@@ -318,28 +318,104 @@ fun TextCanvas.appendBookmarks(entry: LogEntry, suffix: String = "") {
  */
 internal data class RefChip(val ref: Any, val build: TextCanvas.() -> Unit)
 
-/** One [RefChip] per bookmark chip that [appendBookmarks] would render, in the same order. */
+/**
+ * Renders a single IDEA Git Log style flat ref label (tilted hollow outline tag icon + muted gray
+ * text, with no pill border or filled box).
+ */
+internal fun TextCanvas.appendLogRefLabel(
+    iconProp: KProperty0<Icon>,
+    label: String,
+    deleted: Boolean = false,
+    divergence: String = ""
+) = smaller {
+    appendUnbreakable {
+        append(icon(iconProp))
+        append(" ")
+        grey {
+            if (deleted) strikethrough { appendLinkified(label) } else appendLinkified(label)
+        }
+        if (divergence.isNotEmpty()) colored(JujutsuColors.DIVERGENT) { append(divergence) }
+    }
+}
+
+private fun bookmarkLabelDivergence(bookmark: Bookmark): String = if (showBookmarkDivergence()) {
+    divergenceText(bookmark.aheadCount, bookmark.behindCount)
+} else {
+    ""
+}
+
+/**
+ * One [RefChip] per IDEA-style label rendered in the log table row:
+ * - Synced local + remote bookmark(s) on the same commit merge into a single stacked-icon label
+ *   named `<remote> & <localName>` (e.g. `origin & develop`), matching IDEA's native Git Log.
+ * - Local-only bookmark uses [JujutsuIcons.LabelLocal] + `<localName>`.
+ * - Remote-only bookmark uses [JujutsuIcons.LabelRemote] + `<remote>/<localName>`.
+ * Conflict and deletion states still override the glyph/strikethrough.
+ */
 internal fun bookmarkRefChips(entry: LogEntry): List<RefChip> {
     val units = mutableListOf<RefChip>()
     for (group in entry.chipBookmarks().grouped()) {
-        group.local?.let { local ->
-            units += RefChip(local) {
-                refChip(entry, "bookmark", local.name.name) { appendBookmarkChip(local, group.localName) }
+        val local = group.local
+        when {
+            local != null && group.remotes.isNotEmpty() -> {
+                val remotesText = group.remotes.joinToString(", ") { it.remote }
+                val label = "$remotesText & ${group.localName}"
+                val iconProp = when {
+                    local.conflict || group.remotes.any { it.conflict } -> JujutsuIcons::BookmarkConflict
+                    local.deleted -> JujutsuIcons::BookmarkDeleted
+                    else -> JujutsuIcons::LabelLocalRemote
+                }
+                val divergence = bookmarkLabelDivergence(local)
+                units += RefChip(local) {
+                    refChip(entry, "bookmark", local.name.name) {
+                        appendLogRefLabel(iconProp, label, deleted = local.deleted, divergence = divergence)
+                    }
+                }
             }
-        }
-        for (remote in group.remotes) {
-            val label = if (group.local != null) "@${remote.remote}" else remote.name.name
-            units += RefChip(remote) {
-                refChip(entry, "bookmark", remote.name.name) { appendBookmarkChip(remote, label) }
+
+            local != null -> {
+                val iconProp = when {
+                    local.conflict -> JujutsuIcons::BookmarkConflict
+                    local.deleted -> JujutsuIcons::BookmarkDeleted
+                    else -> JujutsuIcons::LabelLocal
+                }
+                val divergence = bookmarkLabelDivergence(local)
+                units += RefChip(local) {
+                    refChip(entry, "bookmark", local.name.name) {
+                        appendLogRefLabel(iconProp, group.localName, deleted = local.deleted, divergence = divergence)
+                    }
+                }
+            }
+
+            else -> {
+                for (remote in group.remotes) {
+                    val iconProp = when {
+                        remote.conflict -> JujutsuIcons::BookmarkConflict
+                        remote.deleted -> JujutsuIcons::BookmarkDeleted
+                        else -> JujutsuIcons::LabelRemote
+                    }
+                    val label = "${remote.remote}/${group.localName}"
+                    val divergence = bookmarkLabelDivergence(remote)
+                    units += RefChip(remote) {
+                        refChip(entry, "bookmark", remote.name.name) {
+                            appendLogRefLabel(iconProp, label, deleted = remote.deleted, divergence = divergence)
+                        }
+                    }
+                }
             }
         }
     }
     return units
 }
 
-/** One [RefChip] per tag chip that [appendTags] would render, in the same order. */
-internal fun tagRefChips(entry: LogEntry): List<RefChip> =
-    entry.tags.map { tag -> RefChip(tag) { refChip(entry, "tag", tag.name) { append(tag) } } }
+/** One [RefChip] per tag label rendered in IDEA native flat style. */
+internal fun tagRefChips(entry: LogEntry): List<RefChip> = entry.tags.map { tag ->
+    RefChip(tag) {
+        refChip(entry, "tag", tag.name) {
+            appendLogRefLabel(JujutsuIcons::LabelTag, tag.name)
+        }
+    }
+}
 
 /**
  * Renders a single tag's chip (icon, name) with an explicit [label] rather than [tag]'s own full

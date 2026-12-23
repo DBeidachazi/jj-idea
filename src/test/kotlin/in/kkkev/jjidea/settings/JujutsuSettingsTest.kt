@@ -385,8 +385,8 @@ class JujutsuSettingsTest {
     // ── batch-2 setting defaults (jj-idea-tknb, eyf1, isnf) ──────────────────────
 
     @Test
-    fun `showLogHoverTooltip defaults to true`() {
-        JujutsuSettingsState().showLogHoverTooltip shouldBe true
+    fun `showLogHoverTooltip defaults to false`() {
+        JujutsuSettingsState().showLogHoverTooltip shouldBe false
     }
 
     @Test

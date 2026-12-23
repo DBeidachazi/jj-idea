@@ -390,6 +390,7 @@ class JujutsuLogTable(
                         return
                     }
                     when (val target = clickTargetAt(e.point) ?: return) {
+                        is PersonClick -> return
                         is MoreRefsClick -> showMoreRefsPopup(e.component, e.x, e.y, target)
                         else -> target.performDefaultAction(project)
                     }
@@ -406,7 +407,8 @@ class JujutsuLogTable(
         // their existing single-click behaviour instead of triggering the Enter action.
         object : DoubleClickListener() {
             override fun onDoubleClick(e: MouseEvent): Boolean {
-                if (clickTargetAt(e.point) != null) return false
+                val clickTarget = clickTargetAt(e.point)
+                if (clickTarget != null && clickTarget !is PersonClick) return false
                 if (graphEdgeHoverAt(e.point)?.navigable == true) return false
                 val viewColumn = columnAtPoint(e.point)
                 if (viewColumn >= 0 &&
@@ -682,7 +684,7 @@ class JujutsuLogTable(
         // where only that inner fragment should look interactive.
         val newCol = columnAtPoint(point)
         val target = clickTargetAt(point)
-        val showsHoverCue = target?.hasHoverCue == true
+        val showsHoverCue = target != null && target !is PersonClick && target.hasHoverCue
 
         // Long-edge hover (jj-idea-sc8m): only reachable in the graph gutter, where clickTargetAt
         // above always returns null (it only resolves text/chip fragments), so the two hover cues
