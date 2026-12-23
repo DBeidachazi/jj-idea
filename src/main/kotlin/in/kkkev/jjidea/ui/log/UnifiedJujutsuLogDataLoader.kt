@@ -401,6 +401,7 @@ class UnifiedJujutsuLogDataLoader(
                     bridges = resolveBridges(allEntries) { it in loadedKeys }
                     filterBridges = resolveFilterBridges(allEntries, currentFilterMatches())
                     graphNodes = graphBuilder.buildGraph(allEntries, bridges)
+                    allEntries = graphBuilder.orderEntries(allEntries)
                     snapshot = MergedSnapshot(
                         allEntries,
                         loadedKeys,
@@ -726,13 +727,14 @@ class UnifiedJujutsuLogDataLoader(
             delta.map { enrichBookmarks(it, correctionsByRepo[it.repo] ?: EMPTY_CORRECTIONS) }
                 .groupByTo(LinkedHashMap()) { it.repo }.values.toList()
         )
-        val mergedEntries = current.entries + enrichedDelta
+        val mergedEntries = graphBuilder.orderEntries(current.entries + enrichedDelta)
         val deltaKeys = enrichedDelta.mapTo(HashSet()) { it.key }
         val bridges = resolveBridges(enrichedDelta) { it in current.keys || it in deltaKeys }
         val graphNodes = graphBuilder.appendGraph(enrichedDelta, bridges)
+        val orderedMerged = graphBuilder.orderEntries(mergedEntries)
         val deltaMinTimestamp = enrichedDelta.minOfOrNull { it.sortTimestamp() } ?: current.minTimestamp
         snapshot = MergedSnapshot(
-            mergedEntries,
+            orderedMerged,
             current.keys + enrichedDelta.mapTo(HashSet()) { it.key },
             minOf(current.minTimestamp, deltaMinTimestamp),
             correctionsByRepo,
@@ -742,7 +744,7 @@ class UnifiedJujutsuLogDataLoader(
             bridges = bridges
         )
         val matches = currentFilterMatches()
-        return Data(mergedEntries, graphNodes, lastLimit, pagedWindowByRepo.isNotEmpty(), matches, bridges)
+        return Data(orderedMerged, graphNodes, lastLimit, pagedWindowByRepo.isNotEmpty(), matches, bridges)
     }
 
     /**
@@ -775,8 +777,10 @@ class UnifiedJujutsuLogDataLoader(
         val mergedKeys = merged.mapTo(HashSet()) { it.key }
         val bridges = resolveBridges(merged) { it in mergedKeys }
         val filterBridges = resolveFilterBridges(merged, matches)
+        val mergedByKey = merged.associateBy { it.key }
         if (previous != null &&
-            previous.entries == merged &&
+            previous.keys == mergedKeys &&
+            previous.entries.all { mergedByKey[it.key]?.stateKey == it.stateKey } &&
             previous.filterMatches == matches &&
             previous.bridges == bridges &&
             previous.filterBridges == filterBridges
@@ -796,7 +800,7 @@ class UnifiedJujutsuLogDataLoader(
         // jj-idea-5syz: bridges are layout input too - a change in them alone must not reuse the old nodes.
         val graphNodes = if (previous != null &&
             previous.bridges == bridges &&
-            sameTopology(previous.entries, merged)
+            sameTopologyKeys(previous.entries, merged)
         ) {
             previous.graphNodes
         } else {
@@ -813,8 +817,9 @@ class UnifiedJujutsuLogDataLoader(
                 graphBuilder.buildGraph(merged, bridges)
             }
         }
+        val ordered = graphBuilder.orderEntries(merged)
         snapshot = MergedSnapshot(
-            merged,
+            ordered,
             mergedKeys,
             merged.minOfOrNull { it.sortTimestamp() } ?: Instant.DISTANT_FUTURE,
             correctionsByRepo,
@@ -823,7 +828,7 @@ class UnifiedJujutsuLogDataLoader(
             bridges = bridges,
             filterBridges = filterBridges
         )
-        return Data(merged, graphNodes, lastLimit, pagedWindowByRepo.isNotEmpty(), matches, bridges, filterBridges)
+        return Data(ordered, graphNodes, lastLimit, pagedWindowByRepo.isNotEmpty(), matches, bridges, filterBridges)
     }
 
     /**
@@ -1426,6 +1431,13 @@ internal fun topologyDifference(old: List<LogEntry>?, new: List<LogEntry>): Stri
 /** Whether [a] and [b] lay out identically: same keys and parent keys in the same order. O(rows). */
 internal fun sameTopology(a: List<LogEntry>, b: List<LogEntry>): Boolean =
     a.size == b.size && a.indices.all { a[it].key == b[it].key && a[it].parentKeys == b[it].parentKeys }
+
+/** Same commits and parents, ignoring Bek vs log row order. */
+internal fun sameTopologyKeys(a: List<LogEntry>, b: List<LogEntry>): Boolean {
+    if (a.size != b.size) return false
+    val parents = b.associate { it.key to it.parentKeys }
+    return a.all { parents[it.key] == it.parentKeys }
+}
 
 /** The timestamp [logOrder] interleaves repositories by. */
 internal fun LogEntry.sortTimestamp(): Instant = authorTimestamp ?: committerTimestamp ?: Instant.DISTANT_PAST

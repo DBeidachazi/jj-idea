@@ -8,10 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- **Log graph**: the Jujutsu log now uses IntelliJ IDEA's official Git Log graph layout and painter. The trunk stays on the left, side branches open to the right, and the working copy (`@`) is drawn as IDEA's concentric circle. Description text starts past the widest graph lane, and ordinary branch edges stay continuous.
 - **Simplified Chinese**: menus, dialogs, settings, and notifications are shown in Simplified Chinese when the IDE language is 简体中文. Other languages, including English, are unchanged.
 - **Simplified Chinese wording**: advance, forget, annotate, divergent changes, unbookmarked heads, remotes, operation revert, and abandon now use consistent terms (推进, 仅本地移除, 注解, 分歧, 无书签末端, 远程仓库, 回滚, 丢弃).
 
 ### Fixed
+- **Description boxes in Split and Squash Into… were stuck at about two lines**: the description editors now open taller and fill the lower part of the dialog, with a draggable divider above them to resize (the position is remembered), and they grow when you resize the dialog. In Split, both editors share the extra height equally. ([#151](https://github.com/kkkev/jj-idea/issues/151))
 - **jj looked up in projects without Jujutsu, and killed over ssh**: opening a project with no Jujutsu repository no longer runs `jj` or shows missing/invalid-jj warnings; the check starts once a Jujutsu root is detected. The `jj --version` check now waits up to 60 s (was 5 s) and probes each candidate once, so jj behind ssh that needs first-connection authentication is no longer killed and re-prompted. Thanks to @arvindanekal for the original pull request. ([#159](https://github.com/kkkev/jj-idea/issues/159), [#169](https://github.com/kkkev/jj-idea/pull/169))
 - **Annotate tooltip covered the screen for long descriptions**: the Annotate gutter tooltip now shows at most the first 15 lines (1000 characters) of a commit description, ending in `…` when it is cut, instead of the whole message. ([#161](https://github.com/kkkev/jj-idea/issues/161))
 - **Row tooltip closed when selecting its text from a corner**: dragging to select text in a log row tooltip no longer dismisses it when the drag starts at one of the tooltip's rounded corners.

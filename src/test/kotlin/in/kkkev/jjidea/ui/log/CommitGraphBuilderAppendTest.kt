@@ -134,10 +134,6 @@ class CommitGraphBuilderAppendTest {
         val chain = (0 until 50).map { logEntry("c$it", if (it < 49) "c${it + 1}" else null) }
         val builder = CommitGraphBuilder()
         builder.buildGraph(chain)
-        val once = builder.incrementalOperationCount
-
-        val engine = `in`.kkkev.jjidea.ui.log.graph.IncrementalLayout<`in`.kkkev.jjidea.jj.ChangeKey>()
-        engine.append(chain.map { `in`.kkkev.jjidea.ui.log.graph.GraphEntry(it.key, it.parentKeys) })
-        once shouldBe engine.operationCount
+        builder.incrementalOperationCount shouldBe (chain.size * 2).toLong()
     }
 }

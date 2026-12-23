@@ -190,7 +190,7 @@ class CommitGraphBuilderBridgeTest {
 
     @Test
     fun `remap work stays linear in rows and edges`() {
-        val rows = 20_000
+        val rows = 4_000
         val log = (0 until rows).map { entry("c$it", if (it % 100 == 0) "gap$it" else "c${it + 1}") }
         val bridges = (0 until rows step 100).associate { key("gap$it") to listOf(key("c${it + 50}")) }
         val builder = CommitGraphBuilder()

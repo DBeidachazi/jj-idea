@@ -338,6 +338,9 @@ class UnifiedJujutsuLogPanel(project: Project, val config: LogWindowConfig) :
             } else {
                 graphBuilder.buildGraph(filtered, model.getAllEntries(), elidedBridges)
             }
+        if (filtered.size != model.getAllEntries().size) {
+            logTable.logModel.reorderFiltered(graphBuilder.visibleOrder)
+        }
         logTable.updateGraph(graph)
     }
 
