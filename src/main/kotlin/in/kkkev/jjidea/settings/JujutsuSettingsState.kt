@@ -29,7 +29,8 @@ data class JujutsuSettingsState(
     // match). Field name kept as-is to avoid churning already-persisted settings XML.
     var showLogHoverTooltip: Boolean = true,
     // jj-idea-eyf1: off-switch for alternating-row striping in log/picker tables.
-    var stripedLogRows: Boolean = true,
+    // Defaults to false for a clean uniform background matching IDEA's native Git Log.
+    var stripedLogRows: Boolean = false,
     // jj-idea-isnf: context window (ancestors/descendants) loaded when navigating to a
     // revision outside the currently loaded log. 0 loads only the target revision.
     var logContextWindow: Int = 10,

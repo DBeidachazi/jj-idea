@@ -87,8 +87,13 @@ class JujutsuRootGutterRenderer(
                 // so the table's background shows through for any spill area
                 g2d.clip = Rectangle(0, 0, paintWidth, height)
 
-                // Paint neutral background ONLY within column bounds
-                g2d.color = table.background
+                // Paint row background (selection, hover, or clean table background) within column bounds
+                val isHovered = !isSelected && (table as? JujutsuLogTable)?.hoveredRow == row
+                g2d.color = when {
+                    isSelected -> table.selectionBackground
+                    isHovered -> logTableHoverBackground(table)
+                    else -> table.background
+                }
                 g2d.fillRect(0, 0, paintWidth, height)
 
                 val repo = this.repo ?: return

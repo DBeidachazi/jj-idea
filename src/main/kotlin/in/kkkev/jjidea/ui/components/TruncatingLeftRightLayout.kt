@@ -3,16 +3,20 @@ package `in`.kkkev.jjidea.ui.components
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.ui.SimpleColoredComponent
 import com.intellij.util.ui.JBUI
-import com.intellij.util.ui.UIUtil
+import `in`.kkkev.jjidea.ui.common.JujutsuColors
 import `in`.kkkev.jjidea.ui.common.ScaledIcon
 import `in`.kkkev.jjidea.ui.components.FragmentRecordingCanvas.Fragment
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Dimension
 import java.awt.Graphics
+import java.awt.Graphics2D
+import java.awt.RenderingHints
+import java.net.URI
 import javax.swing.Box
 import javax.swing.BoxLayout
 import javax.swing.BoxLayout.X_AXIS
+import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
 import kotlin.math.ceil
@@ -23,6 +27,9 @@ internal const val SMALLER_SCALE = 0.85f
 /** Client property key identifying which [Fragment.linkTarget] a rendered child component belongs to (jj-idea-a52h). */
 private const val LINK_TARGET_KEY = "jjLinkTarget"
 
+private fun withAlpha(color: Color, alpha: Int): Color =
+    Color(color.red, color.green, color.blue, alpha.coerceIn(0, 255))
+
 open class TextCanvasPanel : JPanel() {
     init {
         layout = BoxLayout(this, X_AXIS)
@@ -30,11 +37,15 @@ open class TextCanvasPanel : JPanel() {
 
     /**
      * The [Fragment.linkTarget] to paint a hover-highlight background behind (jj-idea-a52h) - a
-     * greyish "list hover" tint, the same visual cue used for right-clickable items elsewhere in
-     * the IDE (e.g. selecting a list row), signalling "this has a right-click menu" now that
-     * bookmark/tag chips are no longer left-click hyperlinks (jj-idea-wkcz). Null paints nothing.
+     * subtle hover tint signalling "this has a right-click menu". Null paints nothing extra.
      */
     var highlightTarget: Any? = null
+
+    /**
+     * Whether to render subtle IDEA-style rounded pill backgrounds/borders behind `jjref://`
+     * bookmark/tag chips. Enabled on the log row's right decoration panel.
+     */
+    var drawRefPills: Boolean = false
 
     /**
      * Render fragments into this panel using [BoxLayout]. Text fragments are appended to
@@ -103,15 +114,54 @@ open class TextCanvasPanel : JPanel() {
 
     override fun paintComponent(g: Graphics) {
         super.paintComponent(g)
+        val g2d = g as? Graphics2D
+        if (drawRefPills && g2d != null) {
+            paintRefPills(g2d)
+        }
         val target = highlightTarget ?: return
         val bounds = components
-            .filterIsInstance<javax.swing.JComponent>()
+            .filterIsInstance<JComponent>()
             .filter { it.getClientProperty(LINK_TARGET_KEY) == target }
             .map { it.bounds }
             .reduceOrNull { a, b -> a.union(b) }
             ?: return
-        g.color = UIUtil.getListBackground(true, false)
-        g.fillRoundRect(bounds.x, bounds.y, bounds.width, bounds.height, 4, 4)
+        val padX = JBUI.scale(3)
+        val padY = JBUI.scale(2)
+        val y = (bounds.y + padY).coerceAtLeast(0)
+        val h = (bounds.height - padY * 2).coerceAtLeast(1)
+        g.color = JBUI.CurrentTheme.ActionButton.hoverBackground()
+        g.fillRoundRect(bounds.x - padX, y, bounds.width + padX * 2, h, JBUI.scale(6), JBUI.scale(6))
+    }
+
+    private fun paintRefPills(g2d: Graphics2D) {
+        val grouped = LinkedHashMap<URI, java.awt.Rectangle>()
+        for (child in components) {
+            val comp = child as? JComponent ?: continue
+            val uri = comp.getClientProperty(LINK_TARGET_KEY) as? URI ?: continue
+            if (uri.scheme != "jjref") continue
+            val query = uri.query ?: continue
+            if (!query.contains("&kind=bookmark&") && !query.contains("&kind=tag&")) continue
+            grouped[uri] = grouped[uri]?.union(comp.bounds) ?: comp.bounds
+        }
+        if (grouped.isEmpty()) return
+
+        val prevAA = g2d.getRenderingHint(RenderingHints.KEY_ANTIALIASING)
+        g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        val arc = JBUI.scale(5)
+        val padX = JBUI.scale(2)
+        val chipHeight = minOf(height - JBUI.scale(4), JBUI.scale(18)).coerceAtLeast(JBUI.scale(14))
+        for ((uri, bounds) in grouped) {
+            val isTag = uri.query?.contains("&kind=tag&") == true
+            val accent = if (isTag) JujutsuColors.TAG else JujutsuColors.BOOKMARK
+            val y = (height - chipHeight) / 2
+            val x = (bounds.x - padX).coerceAtLeast(0)
+            val w = minOf(bounds.width + padX * 2, width - x)
+            g2d.color = withAlpha(accent, 28)
+            g2d.fillRoundRect(x, y, w, chipHeight, arc, arc)
+            g2d.color = withAlpha(accent, 72)
+            g2d.drawRoundRect(x, y, w - 1, chipHeight - 1, arc, arc)
+        }
+        if (prevAA != null) g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, prevAA)
     }
 }
 
@@ -132,6 +182,8 @@ class TruncatingLeftRightLayout : JPanel(BorderLayout(0, 0)) {
         isOpaque = true
         left.isOpaque = false
         right.isOpaque = false
+        right.drawRefPills = true
+        right.border = JBUI.Borders.emptyRight(4)
         add(left, BorderLayout.CENTER)
         add(right, BorderLayout.EAST)
     }

@@ -2,7 +2,6 @@ package `in`.kkkev.jjidea.ui.log
 
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBValue
-import com.intellij.util.ui.UIUtil
 import `in`.kkkev.jjidea.jj.ChangeKey
 import `in`.kkkev.jjidea.jj.ClosestBookmarks
 import `in`.kkkev.jjidea.jj.LogEntry
@@ -11,6 +10,7 @@ import `in`.kkkev.jjidea.ui.components.*
 import `in`.kkkev.jjidea.ui.log.graph.ParentState
 import java.awt.*
 import java.awt.font.FontRenderContext
+import java.awt.geom.Ellipse2D
 import java.awt.geom.Path2D
 import java.net.URI
 import javax.swing.JPanel
@@ -40,25 +40,27 @@ class JujutsuGraphAndDescriptionRenderer(
         // are internal so JujutsuLogTableRenderers.graphTextStartX can reproduce the graph indent
         // for click resolution (jj-idea-91qf).
         internal val LANE_WIDTH = JBValue.UIInteger("Jujutsu.Graph.laneWidth", 16)
-        private val ROW_HEIGHT = JBValue.UIInteger("Jujutsu.Graph.rowHeight", 22)
+        private val ROW_HEIGHT = JBValue.UIInteger("Jujutsu.Graph.rowHeight", 25)
         private val COMMIT_RADIUS = JBValue.UIInteger("Jujutsu.Graph.commitRadius", 4)
-        internal val HORIZONTAL_PADDING = JBValue.UIInteger("Jujutsu.Graph.horizontalPadding", 4)
+        internal val HORIZONTAL_PADDING = JBValue.UIInteger("Jujutsu.Graph.horizontalPadding", 6)
         private val ELIDED_WAVE_AMPLITUDE = JBValue.UIInteger("Jujutsu.Graph.elidedWaveAmplitude", 2)
         private val ELIDED_WAVE_LENGTH = JBValue.UIInteger("Jujutsu.Graph.elidedWaveLength", 6)
         private val ARROW_SIZE = JBValue.UIInteger("Jujutsu.Graph.arrowSize", 3)
+        private val EDGE_STROKE_WIDTH = JBValue.Float(1.5f)
         private val EDGE_HOVER_STROKE_WIDTH = JBValue.Float(2.6f)
 
-        // Lane colors - the single source of truth GraphNode.color derives from (jj-idea-a0wp).
+        // Low-saturation lane palette aligned with IDEA native Git Log (light, dark).
+        // Single source of truth GraphNode.color derives from (jj-idea-a0wp).
         private val LANE_COLORS =
             listOf(
-                JBColor(0x4285F4, 0x6AA1FF), // Blue
-                JBColor(0xEA4335, 0xFF6B5E), // Red
-                JBColor(0xC99700, 0xE0B800), // Yellow
-                JBColor(0x34A853, 0x5DCD73), // Green
-                JBColor(0xFF6D00, 0xFF8A3D), // Orange
-                JBColor(0x9C27B0, 0xC25ED0), // Purple
-                JBColor(0x00ACC1, 0x4DD0E1), // Cyan
-                JBColor(0x689F38, 0x8BC34A) // Light green
+                JBColor(0x5E6AD2, 0x8F83F5), // Soft indigo / violet
+                JBColor(0x2D8E9E, 0x5FB5B9), // Muted teal / cyan
+                JBColor(0x4E8E5A, 0x6DB077), // Soft sage green
+                JBColor(0x7B6BA8, 0xA88AD6), // Dusty lavender
+                JBColor(0xB87A42, 0xD19A66), // Warm muted amber
+                JBColor(0x4B7FB5, 0x6F9ED4), // Steel blue
+                JBColor(0xA85F75, 0xCF8398), // Muted rose
+                JBColor(0x5C8A82, 0x7BAFA5) // Soft seafoam
             )
 
         /** Get the color for a specific lane */
@@ -110,7 +112,11 @@ class JujutsuGraphAndDescriptionRenderer(
         column: Int
     ): Component {
         val mousePos = table.mousePosition
-        val isHovered = mousePos != null && table.rowAtPoint(mousePos) == row
+        val isHovered = if (table is JujutsuLogTable) {
+            table.hoveredRow == row
+        } else {
+            mousePos != null && table.rowAtPoint(mousePos) == row
+        }
         return GraphAndDescriptionPanel(table, row, column, isSelected, isHovered, mousePos)
     }
 
@@ -145,7 +151,7 @@ class JujutsuGraphAndDescriptionRenderer(
 
             background = when {
                 isSelected -> table.selectionBackground
-                isHovered -> UIUtil.getListBackground(true, false)
+                isHovered -> logTableHoverBackground(table)
                 else -> table.background
             }
 
@@ -303,6 +309,7 @@ class JujutsuGraphAndDescriptionRenderer(
 
             g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
             g2d.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+            g2d.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
 
             val laneWidth = LANE_WIDTH.get()
             val graphStartX = HORIZONTAL_PADDING.get()
@@ -354,18 +361,15 @@ class JujutsuGraphAndDescriptionRenderer(
          * overlay, which visually muddied the line instead of reading as a clean de-emphasis. */
         private fun isEmphasizedEdge(edge: GraphEdge?) = isHoveredEdge(edge) && hoveredEdge?.emphasized(row) == true
 
-        private fun strokeForEdge(edge: GraphEdge?): Stroke =
-            BasicStroke(if (isEmphasizedEdge(edge)) EDGE_HOVER_STROKE_WIDTH.getFloat() else 1f)
+        private fun strokeForEdge(edge: GraphEdge?): Stroke {
+            val width = if (isEmphasizedEdge(edge)) EDGE_HOVER_STROKE_WIDTH.getFloat() else EDGE_STROKE_WIDTH.getFloat()
+            return BasicStroke(width, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        }
 
         /** Draws one connector/passthrough segment with [strokeForEdge] applied and restored, so
-         * callers don't each hand-roll the save/apply/restore dance. [edge] is the specific
-         * [GraphEdge] this segment belongs to (see [isHoveredEdge] for why that matters, not just
-         * the lane it's drawn in). An [GraphEdge.elided] edge - one bridging filter-hidden commits
-         * (jj-idea-hlu3) - is drawn wavy like the [ParentState.HIDDEN] stub, but only its vertical
-         * segments: the diagonals into and out of a commit stay straight (a wave there looks ragged and
-         * doesn't join up), and always meet a wavy vertical, so the edge still reads as elided. [wavy]
-         * false forces a straight line (the small cap chevrons). [straightenEnd] flattens the wave over the
-         * last that-many pixels before (x2,y2), so it doesn't obscure an arrow tip sitting there. */
+         * callers don't each hand-roll the save/apply/restore dance. Diagonal branch/merge
+         * connectors are rendered as smooth vertical-tangent cubic Bezier curves matching IDEA's
+         * native Git Log graph; [wavy] false forces straight geometry (cap chevrons). */
         private fun drawLaneLine(
             g2d: Graphics2D,
             edge: GraphEdge?,
@@ -380,15 +384,30 @@ class JujutsuGraphAndDescriptionRenderer(
             val originalStroke = g2d.stroke
             g2d.color = color
             g2d.stroke = strokeForEdge(edge)
-            if (wavy &&
-                x1 == x2 &&
-                edge?.elided == true
-            ) {
-                g2d.draw(wavePath(x1, y1, x2, y2, straightenEnd))
-            } else {
-                g2d.drawLine(x1, y1, x2, y2)
+            when {
+                wavy && x1 == x2 && edge?.elided == true ->
+                    g2d.draw(wavePath(x1, y1, x2, y2, straightenEnd))
+                wavy && x1 != x2 ->
+                    g2d.draw(smoothCurvePath(x1, y1, x2, y2))
+                else ->
+                    g2d.drawLine(x1, y1, x2, y2)
             }
             g2d.stroke = originalStroke
+        }
+
+        private fun smoothCurvePath(x1: Int, y1: Int, x2: Int, y2: Int): Path2D {
+            val path = Path2D.Double()
+            val midY = (y1 + y2) / 2.0
+            path.moveTo(x1.toDouble(), y1.toDouble())
+            path.curveTo(
+                x1.toDouble(),
+                midY,
+                x2.toDouble(),
+                midY,
+                x2.toDouble(),
+                y2.toDouble()
+            )
+            return path
         }
 
         /**
@@ -512,14 +531,18 @@ class JujutsuGraphAndDescriptionRenderer(
         }
 
         private fun drawCommitCircle(g2d: Graphics2D, node: GraphNode, x: Int, y: Int) {
-            val commitRadius = COMMIT_RADIUS.get()
+            val commitRadius = COMMIT_RADIUS.get().toDouble()
+            val circle = Ellipse2D.Double(x - commitRadius, y - commitRadius, commitRadius * 2, commitRadius * 2)
 
             g2d.color = node.color
-            g2d.fillOval(x - commitRadius, y - commitRadius, commitRadius * 2, commitRadius * 2)
+            g2d.fill(circle)
 
             if (isSelected) {
+                val prevStroke = g2d.stroke
+                g2d.stroke = BasicStroke(1.2f)
                 g2d.color = table.selectionForeground
-                g2d.drawOval(x - commitRadius, y - commitRadius, commitRadius * 2, commitRadius * 2)
+                g2d.draw(circle)
+                g2d.stroke = prevStroke
             }
         }
 

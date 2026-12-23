@@ -390,8 +390,8 @@ class JujutsuSettingsTest {
     }
 
     @Test
-    fun `stripedLogRows defaults to true`() {
-        JujutsuSettingsState().stripedLogRows shouldBe true
+    fun `stripedLogRows defaults to false`() {
+        JujutsuSettingsState().stripedLogRows shouldBe false
     }
 
     @Test

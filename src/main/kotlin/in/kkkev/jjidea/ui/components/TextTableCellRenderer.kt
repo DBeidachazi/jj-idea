@@ -13,6 +13,8 @@ abstract class TextTableCellRenderer<T> : ColoredTableCellRenderer() {
     }
 
     protected var isWorkingCopyRow = false
+    protected var isSelectedRow = false
+    protected var isMergeRow = false
 
     /**
      * True when this exact (row, column) cell is the one [JujutsuLogTable.hoveredLinkRow]/
@@ -33,13 +35,21 @@ abstract class TextTableCellRenderer<T> : ColoredTableCellRenderer() {
     ) {
         // Check if this row is the working copy
         val model = table.model as? JujutsuLogTableModel
-        isWorkingCopyRow = model?.getEntry(row)?.isWorkingCopy ?: false
+        val entry = model?.getEntry(row)
+        isWorkingCopyRow = entry?.isWorkingCopy ?: false
+        isMergeRow = (entry?.parentIds?.size ?: 0) > 1
+        isSelectedRow = selected
 
         val hoverTable = table as? JujutsuLogTable
         isHoveredLinkCell =
             hoverTable != null &&
             hoverTable.hoveredLinkRow == row &&
             hoverTable.hoveredLinkCol == column
+
+        // Uniform full-row hover highlight matching IDEA native Git Log.
+        if (!selected && hoverTable != null && hoverTable.hoveredRow == row) {
+            background = `in`.kkkev.jjidea.ui.log.logTableHoverBackground(table)
+        }
 
         // ColoredTableCellRenderer.clear() (called by the platform before this method runs)
         // resets fragments/icon but not toolTipText, so a null value here (e.g. a pending log

@@ -12,8 +12,10 @@ import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.ui.HyperlinkLabel
+import com.intellij.ui.IdeBorderFactory
 import com.intellij.ui.OnePixelSplitter
 import com.intellij.ui.ScrollPaneFactory
+import com.intellij.ui.SideBorder
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.JBUI
 import `in`.kkkev.jjidea.JujutsuBundle
@@ -222,7 +224,8 @@ abstract class CommitTablePanel<D>(
      * fetched before the user reaches the bottom rather than after — see
      * docs/design/jj-idea-2c8k-paged-log-loading.md § "When to load more".
      */
-    private fun createLogScrollPane() = ScrollPaneFactory.createScrollPane(logTable).also { scrollPane ->
+    private fun createLogScrollPane() = ScrollPaneFactory.createScrollPane(logTable, true).also { scrollPane ->
+        scrollPane.border = IdeBorderFactory.createBorder(SideBorder.TOP)
         scrollPane.viewport.addChangeListener {
             val viewport = scrollPane.viewport
             val lastVisibleRow = logTable.rowAtPoint(

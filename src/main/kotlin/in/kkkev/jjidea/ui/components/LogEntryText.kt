@@ -251,7 +251,12 @@ fun TextCanvas.appendSummary(entry: LogEntry) {
  * [TextCanvas.linkifier] (jj-idea-91qf) - see [appendLinkified].
  */
 fun TextCanvas.appendDescriptionAndEmptyIndicator(entry: LogEntry) {
-    appendSummary(entry.description)
+    val isMerge = entry.parentIds.size > 1 && !entry.isWorkingCopy
+    if (isMerge) {
+        grey { appendSummary(entry.description) }
+    } else {
+        appendSummary(entry.description)
+    }
     val suffix = when (entry.emptiness) {
         Emptiness.EMPTY -> "description.empty.suffix"
         Emptiness.PENDING -> "description.empty.pending.suffix"

@@ -186,7 +186,7 @@ class JujutsuBookmarksPanel(
 
     init {
         add(createToolbar().component, BorderLayout.NORTH)
-        add(ScrollPaneFactory.createScrollPane(tree), BorderLayout.CENTER)
+        add(ScrollPaneFactory.createScrollPane(tree, true), BorderLayout.CENTER)
         TreeSpeedSearch.installOn(tree, true) { path ->
             ((path.lastPathComponent as? DefaultMutableTreeNode)?.userObject as? BookmarkNode)?.displayName.orEmpty()
         }

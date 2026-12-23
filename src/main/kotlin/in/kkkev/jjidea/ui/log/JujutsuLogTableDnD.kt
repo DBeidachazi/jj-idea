@@ -119,6 +119,9 @@ internal fun JujutsuLogTable.installDragAndDrop(parent: Disposable) {
             if (tableHeader.resizingColumn != null || tableHeader.draggedDistance != 0) {
                 return@setBeanProvider null
             }
+            if (!canStartDnDAt(info.point)) {
+                return@setBeanProvider null
+            }
             val payload = dragPayloadAt(info.point) ?: return@setBeanProvider null
             hysteresis.reset()
             DnDDragStartBean(payload)

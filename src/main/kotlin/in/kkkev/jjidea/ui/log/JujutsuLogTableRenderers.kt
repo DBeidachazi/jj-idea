@@ -2,7 +2,9 @@ package `in`.kkkev.jjidea.ui.log
 
 import com.intellij.openapi.vcs.IssueNavigationConfiguration
 import com.intellij.ui.ColoredTableCellRenderer
+import com.intellij.ui.SimpleTextAttributes
 import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.NamedColorUtil
 import com.intellij.vcs.log.VcsUser
 import `in`.kkkev.jjidea.JujutsuBundle
 import `in`.kkkev.jjidea.jj.Bookmark
@@ -22,25 +24,37 @@ import javax.swing.JTable
 
 /**
  * Renderer for the Author and Committer columns.
+ * Uses calm neutral gray matching IDEA's native Git Log; only shows subtle underline hint on hover
+ * while preserving left-click mailto and right-click author filter actions.
  */
 class UserCellRenderer : TextTableCellRenderer<VcsUser>() {
     override fun render(value: VcsUser) {
-        canvas.styled(if (isWorkingCopyRow) Font.BOLD else 0) {
-            // Link color always (via append(VcsUser)'s linked()); underline only while this
-            // exact cell's link is hovered (jj-idea-iesq) - see isHoveredLinkCell's doc.
-            if (isHoveredLinkCell) underlined { append(value) } else append(value)
+        val styleBits = (if (isWorkingCopyRow) Font.BOLD else 0) or
+            (if (isHoveredLinkCell) SimpleTextAttributes.STYLE_UNDERLINE else 0)
+        val attrs = when {
+            isSelectedRow -> SimpleTextAttributes(styleBits, null)
+            isHoveredLinkCell -> SimpleTextAttributes(styleBits, JBUI.CurrentTheme.Link.Foreground.HOVERED)
+            else -> SimpleTextAttributes(styleBits, NamedColorUtil.getInactiveTextColor())
         }
+        append(value.name, attrs)
         toolTipText = value.email
     }
 }
 
 /**
  * Renderer for the Date column.
- * Shows formatted date/time using consistent formatter (Today/Yesterday/localized date).
+ * Shows formatted date/time using consistent formatter (Today/Yesterday/localized date) in calm
+ * muted gray matching IDEA's native Git Log.
  */
 class DateCellRenderer : TextTableCellRenderer<Instant>() {
     override fun render(value: Instant) {
-        canvas.styled(if (isWorkingCopyRow) Font.BOLD else 0) { append(value) }
+        val styleBits = if (isWorkingCopyRow) Font.BOLD else 0
+        val attrs = if (isSelectedRow) {
+            SimpleTextAttributes(styleBits, null)
+        } else {
+            SimpleTextAttributes(styleBits, NamedColorUtil.getInactiveTextColor())
+        }
+        append(DateTimeFormatter.formatRelative(value), attrs)
 
         // Tooltip shows full absolute time
         toolTipText = DateTimeFormatter.formatAbsolute(value)
@@ -343,7 +357,7 @@ fun JujutsuLogTable.installRenderers() {
     val authorRenderer = UserCellRenderer()
     val committerRenderer = UserCellRenderer()
     val dateRenderer = DateCellRenderer()
-    // Paints nothing but the normal selection/background - COLUMN_TRAILING_SPACER has no data
+    // Paints nothing but the normal selection/hover/background - COLUMN_TRAILING_SPACER has no data
     // (getValueAt returns null for it) and needs none.
     val trailingSpacerRenderer = object : ColoredTableCellRenderer() {
         override fun customizeCellRenderer(
@@ -353,7 +367,12 @@ fun JujutsuLogTable.installRenderers() {
             hasFocus: Boolean,
             row: Int,
             column: Int
-        ) = Unit
+        ) {
+            val hoverTable = table as? JujutsuLogTable
+            if (!selected && hoverTable != null && hoverTable.hoveredRow == row) {
+                background = logTableHoverBackground(table)
+            }
+        }
     }
 
     for (i in 0 until columnModel.columnCount) {

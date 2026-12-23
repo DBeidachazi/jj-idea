@@ -95,8 +95,8 @@ class JujutsuCommitDetailsPanel(private val project: Project) : JPanel(BorderLay
 
         // Configure metadata pane
         metadataPane.apply {
-            background = UIUtil.getTextFieldBackground()
-            border = JBUI.Borders.empty(8)
+            background = UIUtil.getListBackground()
+            border = JBUI.Borders.empty(8, 10)
         }
 
         // Right-click on a ref chip (bookmark/tag) or an author/committer email in the metadata
@@ -124,7 +124,7 @@ class JujutsuCommitDetailsPanel(private val project: Project) : JPanel(BorderLay
             }
         })
 
-        metadataPanel.add(JBScrollPane(metadataPane), BorderLayout.CENTER)
+        metadataPanel.add(JBScrollPane(metadataPane).apply { border = JBUI.Borders.empty() }, BorderLayout.CENTER)
 
         // Setup changes panel with tree and toolbar
         setupChangesPanel()
@@ -174,7 +174,7 @@ class JujutsuCommitDetailsPanel(private val project: Project) : JPanel(BorderLay
         changesPanel.add(toolbar.component, BorderLayout.NORTH)
 
         // Add tree
-        val treeScrollPane = ScrollPaneFactory.createScrollPane(changesTree)
+        val treeScrollPane = ScrollPaneFactory.createScrollPane(changesTree, true)
         changesPanel.add(treeScrollPane, BorderLayout.CENTER)
     }
 
