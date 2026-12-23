@@ -277,11 +277,14 @@ class JujutsuGraphAndDescriptionRenderer(
             return laidOut.linkTargetAt(point.x - cellRect.x)
         }
 
+        private fun effectiveRowHeight(): Int =
+            height.takeIf { it > 0 } ?: table.rowHeight.takeIf { it > 0 } ?: DEFAULT_ROW_HEIGHT
+
         private fun textStartX(): Int {
             val graphNode = this.graphNode ?: return HORIZONTAL_PADDING.get()
             val model = table.model as? JujutsuLogTableModel
                 ?: return HORIZONTAL_PADDING.get() + (graphNode.lane + 1) * LANE_WIDTH.get()
-            return graphTextStartX(row, model, graphNodes, edgeIndex(model), height.coerceAtLeast(1))
+            return graphTextStartX(row, model, graphNodes, edgeIndex(model), effectiveRowHeight())
         }
 
         override fun doLayout() {
@@ -316,21 +319,21 @@ class JujutsuGraphAndDescriptionRenderer(
         private fun drawGraph(g2d: Graphics2D, node: GraphNode, startX: Int) {
             val model = table.model as? JujutsuLogTableModel ?: return
             val entry = model.getEntry(row) ?: return
-            val printElements = node.printElements.withWorkingCopyHead(entry.isWorkingCopy || node.isWorkingCopy)
+            val isWorkingCopy = entry.isWorkingCopy || node.isWorkingCopy
+            val printElements = node.printElements.withWorkingCopyHead(isWorkingCopy)
             if (printElements.isEmpty()) return
             val gPaint = g2d.create() as Graphics2D
             try {
                 gPaint.translate(startX, 0)
                 val textStart = textStartX()
                 gPaint.clipRect(0, 0, (textStart - startX).coerceAtLeast(0), height)
-                val painter = IdeaGraphPainting.painter(height)
-                painter.paint(
+                IdeaGraphPainting.paint(
                     gPaint,
-                    IdeaGraphPainting.commitStyle(
-                        background,
-                        if (isSelected) table.selectionForeground else table.foreground
-                    ),
-                    printElements
+                    effectiveRowHeight(),
+                    background,
+                    if (isSelected) table.selectionForeground else table.foreground,
+                    printElements,
+                    isWorkingCopy = isWorkingCopy
                 )
             } finally {
                 gPaint.dispose()

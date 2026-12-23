@@ -118,13 +118,51 @@ class IdeaVcsLogGraphTest {
         val root = entry("root", immutable = true)
         val heads = (0..5).map { i -> entry("h$i", "root", bookmarks = listOf(Bookmark("b$i"))) }
         val nodes = CommitGraphBuilder().buildGraph(heads + root)
-        val rowHeight = 22
-        val width = graphPaintWidth(nodes, rowHeight)
-        val paintedRight = rightmostPaintedX(nodes, rowHeight)
+        val rightmost = paintedRightmostLane(nodes)
+        val maxFromElements = nodes.values.maxOf { node ->
+            node.printElements.maxOf { element ->
+                val other = (element as? com.intellij.vcs.log.graph.EdgePrintElement)?.positionInOtherRow
+                    ?: element.positionInCurrentRow
+                maxOf(element.positionInCurrentRow, other)
+            }
+        }
+        rightmost shouldBeGreaterThan 4
+        rightmost shouldBe maxFromElements
+
         val gap = JujutsuGraphAndDescriptionRenderer.HORIZONTAL_PADDING.get()
-        paintedRightmostLane(nodes) shouldBeGreaterThan 4
-        width shouldBeGreaterThan (paintedRight + gap).toInt()
-        (width - JujutsuGraphAndDescriptionRenderer.HORIZONTAL_PADDING.get()) shouldBeGreaterThan paintedRight.toInt()
+        for (rowHeight in listOf(22, 28, 44)) {
+            val width = graphPaintWidth(nodes, rowHeight)
+            val laneWidth = com.intellij.vcs.log.paint.PaintParameters.getElementWidth(rowHeight)
+            val bullseyeRight = rightmost * laneWidth + laneWidth / 2.0 +
+                com.intellij.vcs.log.paint.PaintParameters.getCircleRadius(rowHeight) * 1.5
+            val paintedRight = rightmostPaintedX(nodes, rowHeight)
+            (width - gap) shouldBeGreaterThan paintedRight.toInt()
+            paintedRight.toInt() shouldBeGreaterThan bullseyeRight.toInt() - 1
+            width shouldBeGreaterThan (paintedRight + gap).toInt()
+        }
+    }
+
+    @Test
+    fun `paintedRightmostLane counts diagonal positionInOtherRow beyond node lane`() {
+        val fakeEdge = object : com.intellij.vcs.log.graph.EdgePrintElement {
+            override val positionInCurrentRow: Int = 3
+            override val positionInOtherRow: Int = 5
+            override val colorId: Int = 1
+            override val isSelected: Boolean = false
+            override val type: com.intellij.vcs.log.graph.EdgePrintElement.Type =
+                com.intellij.vcs.log.graph.EdgePrintElement.Type.UP
+            override val lineStyle: com.intellij.vcs.log.graph.EdgePrintElement.LineStyle =
+                com.intellij.vcs.log.graph.EdgePrintElement.LineStyle.SOLID
+            override fun hasArrow(): Boolean = false
+            override val rowIndex: Int = 0
+        }
+        val nodes = mapOf(key("a") to GraphNode(lane = 3, printElements = listOf(fakeEdge)))
+        paintedRightmostLane(nodes) shouldBe 5
+        val rowHeight = 22
+        val laneWidth = com.intellij.vcs.log.paint.PaintParameters.getElementWidth(rowHeight)
+        val width = graphPaintWidth(nodes, rowHeight)
+        val gap = JujutsuGraphAndDescriptionRenderer.HORIZONTAL_PADDING.get()
+        width shouldBeGreaterThan (6 * laneWidth + gap).toInt()
     }
 
     @Test

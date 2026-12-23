@@ -178,14 +178,16 @@ dependencies {
         bundledPlugin("Git4Idea")
         bundledModule("intellij.platform.vcs.impl")
         // Official Git Log graph engine + painter (personal fork; internal vcs-log APIs).
-        bundledModule("intellij.platform.vcs.log")
-        bundledModule("intellij.platform.vcs.log.graph")
-        bundledModule("intellij.platform.vcs.log.graph.impl")
+        // Pre-253 (2025.1/2025.2 IC) only ships intellij.platform.vcs.log.impl (APIs are in
+        // lib/app.jar); the split modules only exist from 2025.3 (253) onward.
         bundledModule("intellij.platform.vcs.log.impl")
         // 2025.3 (253) onward splits ChangesTree/TreeModelBuilder/IssueNavigationConfiguration/
-        // VcsUserUtil etc. out of intellij.platform.vcs.impl into a new shared module, and
-        // CloneDvcsValidationUtils out into vcs.dvcs.impl. Neither module exists pre-253.
+        // VcsUserUtil etc. out of intellij.platform.vcs.impl into a new shared module,
+        // CloneDvcsValidationUtils out into vcs.dvcs.impl, and vcs.log into separate modules.
         if (!isPre253(project.property("platformVersion") as String)) {
+            bundledModule("intellij.platform.vcs.log")
+            bundledModule("intellij.platform.vcs.log.graph")
+            bundledModule("intellij.platform.vcs.log.graph.impl")
             bundledModule("intellij.platform.vcs.impl.shared")
             bundledModule("intellij.platform.vcs.dvcs.impl")
         }

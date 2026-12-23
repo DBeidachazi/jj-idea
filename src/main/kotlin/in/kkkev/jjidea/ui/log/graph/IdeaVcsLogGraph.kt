@@ -1,3 +1,5 @@
+@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
+
 package `in`.kkkev.jjidea.ui.log.graph
 
 import com.intellij.openapi.application.ApplicationManager
@@ -13,6 +15,7 @@ import com.intellij.vcs.log.graph.VisibleGraph
 import com.intellij.vcs.log.graph.impl.facade.PermanentGraphImpl
 import com.intellij.vcs.log.graph.impl.print.GraphColorGetterByHeadFactory
 import com.intellij.vcs.log.paint.ColorGenerator
+import com.intellij.vcs.log.paint.GraphCellPainter
 import com.intellij.vcs.log.paint.SimpleGraphCellPainter
 import `in`.kkkev.jjidea.jj.ChangeKey
 import `in`.kkkev.jjidea.jj.LogEntry
@@ -84,75 +87,91 @@ internal object IdeaVcsLogGraph {
         visible: VisibleGraph<ChangeKey>,
         byKey: Map<ChangeKey, GraphableEntry>
     ): Layout {
-        val order = ArrayList<ChangeKey>(visible.visibleCommitCount)
-        val nodes = HashMap<ChangeKey, IdeaGraphNode>(visible.visibleCommitCount * 2)
-        val rowOf = HashMap<ChangeKey, Int>(visible.visibleCommitCount * 2)
-        for (row in 0 until visible.visibleCommitCount) {
+        val count = visible.visibleCommitCount
+        val order = ArrayList<ChangeKey>(count)
+        val nodes = HashMap<ChangeKey, IdeaGraphNode>(count * 2)
+        val rowOf = HashMap<ChangeKey, Int>(count * 2)
+        val rowKeys = arrayOfNulls<ChangeKey>(count)
+        val rowPrintElements = arrayOfNulls<Collection<PrintElement>>(count)
+        val rowLanes = IntArray(count) { -1 }
+        val rowParentRows = arrayOfNulls<List<Int>>(count)
+        val rowChildRows = arrayOfNulls<List<Int>>(count)
+        for (row in 0 until count) {
             val info = visible.getRowInfo(row)
             val key = info.commit
-            if (key !in byKey) continue
-            order += key
-            rowOf[key] = row
-        }
-        for (row in 0 until visible.visibleCommitCount) {
-            val info = visible.getRowInfo(row)
-            val key = info.commit
+            rowKeys[row] = key
             if (key !in byKey) continue
             val printElements = info.printElements
             val nodeElement = printElements.filterIsInstance<NodePrintElement>().firstOrNull()
-            val lane = nodeElement?.positionInCurrentRow ?: 0
-            val parentRows = info.getAdjacentRows(true)
-            val childRows = info.getAdjacentRows(false)
-            val parentLanes = parentRows.mapNotNull { parentRow ->
-                visible.getRowInfo(parentRow).printElements
-                    .filterIsInstance<NodePrintElement>().firstOrNull()?.positionInCurrentRow
-            }
-            val childLanes = childRows.mapNotNull { childRow ->
-                visible.getRowInfo(childRow).printElements
-                    .filterIsInstance<NodePrintElement>().firstOrNull()?.positionInCurrentRow
+            order += key
+            rowOf[key] = row
+            rowPrintElements[row] = printElements
+            rowLanes[row] = nodeElement?.positionInCurrentRow ?: 0
+            rowParentRows[row] = info.getAdjacentRows(true)
+            rowChildRows[row] = info.getAdjacentRows(false)
+        }
+        val arrowDownLane = IntArray(count) { -1 }
+        val arrowUpLane = IntArray(count) { -1 }
+        for (row in 0 until count) {
+            val key = rowKeys[row] ?: continue
+            val printElements = rowPrintElements[row] ?: continue
+            val lane = rowLanes[row]
+            val parentRows = rowParentRows[row].orEmpty()
+            val childRows = rowChildRows[row].orEmpty()
+            val parentLanes = parentRows.mapNotNull { parentRow -> rowLanes[parentRow].takeIf { it >= 0 } }
+            val childLanes = childRows.mapNotNull { childRow -> rowLanes[childRow].takeIf { it >= 0 } }
+            val entry = byKey.getValue(key)
+            var downEdges: List<EdgePrintElement>? = null
+            for (element in printElements) {
+                if (element is EdgePrintElement && element.hasArrow()) {
+                    if (element.type == EdgePrintElement.Type.DOWN && arrowDownLane[row] < 0) {
+                        arrowDownLane[row] = element.positionInCurrentRow
+                    } else if (element.type == EdgePrintElement.Type.UP && arrowUpLane[row] < 0) {
+                        arrowUpLane[row] = element.positionInCurrentRow
+                    }
+                }
             }
             val passthrough = HashMap<ChangeKey, Int>()
-            val entry = byKey.getValue(key)
-            val downEdges = printElements.filterIsInstance<EdgePrintElement>()
-                .filter { it.type == EdgePrintElement.Type.DOWN }
             for (parent in entry.parentKeys) {
                 val parentRow = rowOf[parent] ?: continue
                 if (parentRow > row + 1) {
-                    val parentLane = visible.getRowInfo(parentRow).printElements
-                        .filterIsInstance<NodePrintElement>().firstOrNull()?.positionInCurrentRow
-                    val down = downEdges.firstOrNull { edge ->
+                    val edges = downEdges ?: printElements.filterIsInstance<EdgePrintElement>()
+                        .filter { it.type == EdgePrintElement.Type.DOWN }
+                        .also { downEdges = it }
+                    val parentLane = rowLanes[parentRow].takeIf { it >= 0 }
+                    val down = edges.firstOrNull { edge ->
                         parentLane != null &&
                             (
                                 edge.positionInCurrentRow == parentLane ||
                                     edge.positionInOtherRow == parentLane
                             )
-                    } ?: downEdges.firstOrNull { it.positionInCurrentRow != lane }
-                        ?: downEdges.firstOrNull()
+                    } ?: edges.firstOrNull { it.positionInCurrentRow != lane }
+                        ?: edges.firstOrNull()
                     passthrough[parent] = down?.positionInCurrentRow ?: lane
                 }
             }
             nodes[key] = IdeaGraphNode(lane, printElements, parentLanes, childLanes, passthrough, emptyMap())
         }
         // Long edges: IDEA collapses them to arrowed caps. Record the parent's bottom-cap lane.
-        for (row in 0 until visible.visibleCommitCount) {
-            val info = visible.getRowInfo(row)
-            val key = info.commit
+        for (row in 0 until count) {
+            val arrowLane = arrowDownLane[row]
+            if (arrowLane < 0) continue
+            val key = rowKeys[row] ?: continue
             val child = nodes[key] ?: continue
-            for (parentRow in info.getAdjacentRows(true)) {
-                val parentKey = visible.getRowInfo(parentRow).commit
+            val parentRows = rowParentRows[row].orEmpty()
+            var updatedChild = child
+            for (parentRow in parentRows) {
+                val parentKey = rowKeys[parentRow] ?: continue
                 val parent = nodes[parentKey] ?: continue
-                val arrow = child.printElements.filterIsInstance<EdgePrintElement>()
-                    .firstOrNull { it.type == EdgePrintElement.Type.DOWN && it.hasArrow() }
-                    ?: continue
-                val bottom = parent.printElements.filterIsInstance<EdgePrintElement>()
-                    .firstOrNull { it.type == EdgePrintElement.Type.UP && it.hasArrow() }
+                val bottomLane = arrowUpLane[parentRow].takeIf { it >= 0 } ?: parent.lane
                 nodes[parentKey] = parent.copy(
-                    longEdgeCapLanes = parent.longEdgeCapLanes + (key to (bottom?.positionInCurrentRow ?: parent.lane))
+                    longEdgeCapLanes = parent.longEdgeCapLanes + (key to bottomLane)
                 )
-                nodes[key] = child.copy(
-                    passthroughLanes = child.passthroughLanes + (parentKey to arrow.positionInCurrentRow)
+                updatedChild = updatedChild.copy(
+                    passthroughLanes = updatedChild.passthroughLanes + (parentKey to arrowLane)
                 )
             }
+            nodes[key] = updatedChild
         }
         log.debug("Idea graph laid out ${nodes.size} commits, width=${visible.recommendedWidth}")
         return Layout(nodes, order, visible.recommendedWidth.coerceAtLeast(1))
@@ -383,25 +402,186 @@ internal class BookmarkGraphColorManager(
     }
 }
 
-/** Working-copy node painted as IntelliJ's HEAD bullseye. */
-internal class WorkingCopyNodePrintElement(
-    private val element: NodePrintElement
-) : NodePrintElement by element {
-    override fun getNodeType(): NodePrintElement.Type = NodePrintElement.Type.OUTLINE_AND_FILL
-}
-
+/**
+ * Working-copy node painted as IntelliJ's HEAD bullseye.
+ *
+ * `NodePrintElement.Type` does not exist on 2025.1 and lacks `OUTLINE_AND_FILL` on 2025.2, so we
+ * attach `OUTLINE_AND_FILL` via a dynamic proxy only when the host IDE defines it.
+ */
 internal fun Collection<PrintElement>.withWorkingCopyHead(isWorkingCopy: Boolean): Collection<PrintElement> {
-    if (!isWorkingCopy || isEmpty()) return this
+    if (!isWorkingCopy || isEmpty() || !IdeaGraphPainting.supportsOutlineAndFill) return this
     val node = filterIsInstance<NodePrintElement>().singleOrNull() ?: return this
-    val head = WorkingCopyNodePrintElement(node)
+    val head = IdeaGraphPainting.asWorkingCopyNode(node)
     return map { if (it is NodePrintElement) head else it }
 }
 
 internal object IdeaGraphPainting {
-    fun painter(rowHeight: Int): SimpleGraphCellPainter =
+    private val outlineAndFillType: Any? = runCatching {
+        val typeClass = Class.forName("com.intellij.vcs.log.graph.NodePrintElement\$Type")
+        typeClass.getMethod("valueOf", String::class.java).invoke(null, "OUTLINE_AND_FILL")
+    }.getOrNull()
+
+    val supportsOutlineAndFill: Boolean get() = outlineAndFillType != null
+
+    private val paintThreeArgMethod: java.lang.reflect.Method? = runCatching {
+        SimpleGraphCellPainter::class.java.getMethod(
+            "paint",
+            java.awt.Graphics2D::class.java,
+            VcsLogHighlighter.VcsCommitStyle::class.java,
+            Collection::class.java
+        )
+    }.getOrNull()
+
+    private val paintTwoArgMethod: java.lang.reflect.Method? = runCatching {
+        SimpleGraphCellPainter::class.java.getMethod(
+            "paint",
+            java.awt.Graphics2D::class.java,
+            Collection::class.java
+        )
+    }.getOrNull()
+
+    fun asWorkingCopyNode(element: NodePrintElement): NodePrintElement {
+        val headType = outlineAndFillType ?: return element
+        return java.lang.reflect.Proxy.newProxyInstance(
+            NodePrintElement::class.java.classLoader,
+            arrayOf(NodePrintElement::class.java)
+        ) { proxy, method, args ->
+            when (method.name) {
+                "getNodeType" -> headType
+                "equals" -> proxy === args?.firstOrNull() || element == args?.firstOrNull()
+                "hashCode" -> element.hashCode()
+                "toString" -> "WorkingCopyNodePrintElement($element)"
+                else -> if (args == null) method.invoke(element) else method.invoke(element, *args)
+            }
+        } as NodePrintElement
+    }
+
+    fun painter(rowHeight: Int): GraphCellPainter =
         object : SimpleGraphCellPainter(colorGenerator()) {
             override val rowHeight: Int get() = rowHeight
         }
+
+    fun paint(
+        g2: java.awt.Graphics2D,
+        rowHeight: Int,
+        background: Color,
+        foreground: Color,
+        printElements: Collection<PrintElement>,
+        isWorkingCopy: Boolean = false
+    ) {
+        val painter = painter(rowHeight)
+        val threeArg = paintThreeArgMethod
+        if (threeArg != null) {
+            threeArg.invoke(painter, g2, commitStyle(background, foreground), printElements)
+            return
+        }
+        val twoArg = paintTwoArgMethod ?: return
+        twoArg.invoke(painter, g2, printElements)
+        if (isWorkingCopy && !supportsOutlineAndFill) {
+            paintWorkingCopyBullseyeFallback(g2, rowHeight, background, printElements)
+        }
+    }
+
+    /**
+     * Paints the concentric HEAD bullseye on pre-253 IDEs (2025.1 / 2025.2 IC) whose
+     * [SimpleGraphCellPainter] only draws solid node circles. Geometry mirrors `HeadNodePainter`.
+     */
+    private fun paintWorkingCopyBullseyeFallback(
+        g2: java.awt.Graphics2D,
+        rowHeight: Int,
+        background: Color,
+        printElements: Collection<PrintElement>
+    ) {
+        val node = printElements.filterIsInstance<NodePrintElement>().firstOrNull() ?: return
+        val scaleContext = com.intellij.ui.scale.ScaleContext.create(g2)
+        val elementWidth = com.intellij.ui.paint.PaintUtil.alignToInt(
+            com.intellij.vcs.log.paint.PaintParameters.getElementWidth(rowHeight),
+            scaleContext,
+            com.intellij.ui.paint.PaintUtil.RoundingMode.FLOOR,
+            com.intellij.ui.paint.PaintUtil.ParityMode.ODD
+        )
+        val elementCenter = com.intellij.ui.paint.PaintUtil.alignToInt(
+            com.intellij.vcs.log.paint.PaintParameters.getElementWidth(rowHeight) / 2.0,
+            scaleContext,
+            com.intellij.ui.paint.PaintUtil.RoundingMode.FLOOR,
+            null
+        )
+        val rowCenter = com.intellij.ui.paint.PaintUtil.alignToInt(
+            rowHeight / 2.0,
+            scaleContext,
+            com.intellij.ui.paint.PaintUtil.RoundingMode.FLOOR,
+            com.intellij.ui.paint.PaintUtil.ParityMode.ODD
+        )
+        val outerDiameter = com.intellij.ui.paint.PaintUtil.alignToInt(
+            2.0 * (6.0 * rowHeight / 22.0),
+            scaleContext,
+            com.intellij.ui.paint.PaintUtil.RoundingMode.FLOOR,
+            com.intellij.ui.paint.PaintUtil.ParityMode.ODD
+        )
+        val outerRadius = com.intellij.ui.paint.PaintUtil.alignToInt(
+            outerDiameter / 2.0,
+            scaleContext,
+            com.intellij.ui.paint.PaintUtil.RoundingMode.FLOOR,
+            null
+        )
+        val gap = com.intellij.ui.paint.PaintUtil.alignToInt(
+            2.0 * rowHeight / 22.0,
+            scaleContext,
+            com.intellij.ui.paint.PaintUtil.RoundingMode.FLOOR,
+            null
+        )
+        val cx = node.positionInCurrentRow * elementWidth + elementCenter
+        val cy = rowCenter
+        val nodeColor = colorGenerator().getColor(node.colorId)
+        val oldColor = g2.color
+        try {
+            if (node.isSelected) {
+                g2.color = nodeColor
+                g2.fill(
+                    java.awt.geom.Ellipse2D.Double(
+                        cx - outerRadius,
+                        cy - outerRadius,
+                        outerDiameter,
+                        outerDiameter
+                    )
+                )
+                return
+            }
+            val midDiameter = (outerDiameter - gap * 2.0).coerceAtLeast(3.0)
+            val midRadius = midDiameter / 2.0
+            val innerDiameter = (midDiameter - gap * 2.0).coerceAtLeast(2.0)
+            val innerRadius = innerDiameter / 2.0
+            g2.color = nodeColor
+            g2.fill(
+                java.awt.geom.Ellipse2D.Double(
+                    cx - outerRadius,
+                    cy - outerRadius,
+                    outerDiameter,
+                    outerDiameter
+                )
+            )
+            g2.color = background
+            g2.fill(
+                java.awt.geom.Ellipse2D.Double(
+                    cx - midRadius,
+                    cy - midRadius,
+                    midDiameter,
+                    midDiameter
+                )
+            )
+            g2.color = nodeColor
+            g2.fill(
+                java.awt.geom.Ellipse2D.Double(
+                    cx - innerRadius,
+                    cy - innerRadius,
+                    innerDiameter,
+                    innerDiameter
+                )
+            )
+        } finally {
+            g2.color = oldColor
+        }
+    }
 
     fun commitStyle(background: Color, foreground: Color): VcsLogHighlighter.VcsCommitStyle =
         object : VcsLogHighlighter.VcsCommitStyle {

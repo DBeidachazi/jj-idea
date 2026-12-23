@@ -51,9 +51,8 @@
   <depends>com.intellij.modules.vcs</depends>
 
   <dependencies>
-    <module name="intellij.platform.vcs.log"/>
-    <module name="intellij.platform.vcs.log.graph"/>
-    <!-- graph.impl is internal; vcs.log.impl is public and depends on it. -->
+    <!-- Only intellij.platform.vcs.log.impl exists on both pre-253 (2025.1/2025.2 IC) and 253+
+         (2026.x); on 253+ it is visibility="public" and depends on vcs.log and vcs.log.graph.impl. -->
     <module name="intellij.platform.vcs.log.impl"/>
   </dependencies>
 

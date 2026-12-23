@@ -332,13 +332,16 @@ class CommitGraphBuilder {
             } ?: node.lane
         } ?: 0
         val loaded = entries.mapTo(HashSet()) { it.key }
+        val entriesByKey = entries.associateBy { it.key }
+        val rowOf = HashMap<ChangeKey, Int>(layout.order.size * 2)
+        layout.order.forEachIndexed { index, key -> rowOf[key] = index }
         val capsByParent = HashMap<ChangeKey, MutableMap<ChangeKey, Int>>()
         for ((key, idea) in layout.nodes) {
-            val entry = entries.first { it.key == key }
+            val entry = entriesByKey.getValue(key)
             val parents = parentsOverride[key] ?: entry.parentKeys
-            val row = layout.order.indexOf(key)
+            val row = rowOf[key] ?: -1
             for (parent in parents) {
-                val parentRow = layout.order.indexOf(parent)
+                val parentRow = rowOf[parent] ?: -1
                 if (row >= 0 && parentRow - row >= 30) {
                     capsByParent.getOrPut(parent) { HashMap() }[key] =
                         idea.longEdgeCapLanes[key] ?: layout.nodes[parent]?.lane ?: idea.lane
@@ -346,7 +349,7 @@ class CommitGraphBuilder {
             }
         }
         return layout.nodes.mapValues { (key, idea) ->
-            val entry = entries.first { it.key == key }
+            val entry = entriesByKey.getValue(key)
             val parents = parentsOverride[key] ?: entry.parentKeys
             val unresolved = LinkedHashMap<ChangeKey, ParentState>()
             for (parent in parents) {
