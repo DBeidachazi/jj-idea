@@ -472,74 +472,24 @@ class JujutsuLogTable(
         installDragAndDrop(this)
     }
 
-    // Selection as of the most recent MOUSE_PRESSED for a DND gesture, held only while the button
-    // stays down - null for SELECTION gestures or whenever the mouse is up. Used by
-    // processMouseMotionEvent below to undo BasicTableUI's own drag-to-select behavior only when
-    // dragging a selected row or ref chip (jj-idea-6jvh), while allowing normal left-click drag to
-    // multi-select rows starting on an unselected row.
-    private var preDragSelection: List<Int>? = null
-    private var dragGestureMode: DragGestureMode = DragGestureMode.SELECTION
+    // Left-button dragging anywhere on the log table is always pure multi-row selection (matching
+    // IDEA's native Git Log) and never initiates drag-and-drop.
+    internal fun canStartDnDAt(@Suppress("UNUSED_PARAMETER") point: Point): Boolean = false
 
-    internal fun canStartDnDAt(point: Point): Boolean {
-        val row = rowAtPoint(point)
-        if (row < 0) return false
-        return if (dragGestureMode == DragGestureMode.DND) {
-            true
-        } else {
-            val target = clickTargetAt(point)
-            target is BookmarkClick || target is TagClick || target is WorkingCopyClick
-        }
-    }
-
-    /**
-     * Captures the drag gesture mode and (when initiating DnD) pre-drag selection BEFORE
-     * `super.processMouseEvent(e)` runs, so we know whether the user pressed on an already-selected
-     * row (commit DnD) or an unselected row (left-drag range multi-select).
-     *
-     * `dragEnabled` is never set to `true` on this table because `JTable.setDragEnabled(true)`
-     * throws `HeadlessException` in this project's headless platform test environment.
-     */
     override fun processMouseEvent(e: MouseEvent) {
-        if (e.id == MouseEvent.MOUSE_PRESSED && e.button == MouseEvent.BUTTON1 && !e.isPopupTrigger) {
-            val row = rowAtPoint(e.point)
-            val wasSelected = row >= 0 && isRowSelected(row)
-            val target = clickTargetAt(e.point)
-            val isChip = target is BookmarkClick || target is TagClick || target is WorkingCopyClick
-            val hasModifier = e.isShiftDown || e.isControlDown || e.isMetaDown
-            dragGestureMode = resolveDragGestureMode(
-                wasRowSelectedOnPress = wasSelected,
-                isChipTarget = isChip,
-                isExtendOrToggleModifier = hasModifier
-            )
-            preDragSelection = if (dragGestureMode == DragGestureMode.DND) selectedRows.toList() else null
-        }
         super.processMouseEvent(e)
-        if (e.id == MouseEvent.MOUSE_RELEASED) {
-            preDragSelection = null
-            dragGestureMode = DragGestureMode.SELECTION
-        }
     }
 
-    /**
-     * Undoes `BasicTableUI.Handler.mouseDragged`'s own fallback behavior for a plain
-     * (`dragEnabled = false`) table **only** when the gesture is a DnD drag ([preDragSelection]
-     * is non-null). When dragging from an unselected row (or with Shift/Ctrl/Cmd), let
-     * `BasicTableUI` smoothly extend the multi-row selection interval.
-     */
     override fun processMouseMotionEvent(e: MouseEvent) {
         super.processMouseMotionEvent(e)
         if (e.id == MouseEvent.MOUSE_DRAGGED) {
-            preDragSelection?.let { restoreSelectionIfChanged(this, it) }
-            // Keep hover tracking synchronized during drag-selection without stealing focus.
-            if (dragGestureMode == DragGestureMode.SELECTION) {
-                lastMousePoint = e.point
-                val newRow = rowAtPoint(e.point)
-                if (newRow != hoveredRow) {
-                    val oldRow = hoveredRow
-                    hoveredRow = newRow
-                    if (oldRow >= 0) repaintRow(oldRow)
-                    if (newRow >= 0) repaintRow(newRow)
-                }
+            lastMousePoint = e.point
+            val newRow = rowAtPoint(e.point)
+            if (newRow != hoveredRow) {
+                val oldRow = hoveredRow
+                hoveredRow = newRow
+                if (oldRow >= 0) repaintRow(oldRow)
+                if (newRow >= 0) repaintRow(newRow)
             }
         }
     }
@@ -592,7 +542,7 @@ class JujutsuLogTable(
         if (modelCol != JujutsuLogTableModel.COLUMN_GRAPH_AND_DESCRIPTION) return null
         val frc = getFontMetrics(font).fontRenderContext
         val linkifier = IssueLinkifier(IssueNavigationConfiguration.getInstance(project))
-        val textStart = graphTextStartX(modelRow, logModel, graphNodes, edgeIndex(), rowHeight)
+        val textStart = graphTextStartX(modelRow, logModel, graphNodes, edgeIndex(), rowHeight, cellRect.width)
         val laidOut = LaidOutCell.forRow(
             entry,
             cellRect.width,
@@ -641,7 +591,7 @@ class JujutsuLogTable(
         val cellRect = getCellRect(row, col, false)
         val localX = point.x - cellRect.x
         val index = edgeIndex()
-        val textStart = graphTextStartX(modelRow, logModel, graphNodes, index, rowHeight)
+        val textStart = graphTextStartX(modelRow, logModel, graphNodes, index, rowHeight, cellRect.width)
         if (localX >= textStart) return null
 
         val startX = JujutsuGraphAndDescriptionRenderer.HORIZONTAL_PADDING.get()
@@ -1220,22 +1170,14 @@ internal fun restoreSelectionIfChanged(table: JTable, snapshot: List<Int>) {
 internal enum class DragGestureMode { SELECTION, DND }
 
 /**
- * Pure decision for left-button drag disambiguation on the log table:
- * - Dragging a bookmark/tag/`@` chip always starts ref DnD.
- * - Holding Shift/Ctrl/Meta always performs selection extension/toggling.
- * - Dragging an already-selected row starts commit DnD (preserving multi-commit drag).
- * - Dragging an unselected row performs smooth range multi-selection.
+ * Left-button dragging anywhere on the log table always performs smooth range multi-selection
+ * (matching IDEA's native Git Log) and never starts drag-and-drop.
  */
 internal fun resolveDragGestureMode(
-    wasRowSelectedOnPress: Boolean,
-    isChipTarget: Boolean,
-    isExtendOrToggleModifier: Boolean
-): DragGestureMode = when {
-    isChipTarget -> DragGestureMode.DND
-    isExtendOrToggleModifier -> DragGestureMode.SELECTION
-    wasRowSelectedOnPress -> DragGestureMode.DND
-    else -> DragGestureMode.SELECTION
-}
+    @Suppress("UNUSED_PARAMETER") wasRowSelectedOnPress: Boolean,
+    @Suppress("UNUSED_PARAMETER") isChipTarget: Boolean,
+    @Suppress("UNUSED_PARAMETER") isExtendOrToggleModifier: Boolean
+): DragGestureMode = DragGestureMode.SELECTION
 
 /** Subtle IDEA-native hover background shared across every column of the log table. */
 internal fun logTableHoverBackground(table: JTable): Color =

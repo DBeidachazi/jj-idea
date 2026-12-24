@@ -6,7 +6,6 @@ import `in`.kkkev.jjidea.jj.CommitId
 import `in`.kkkev.jjidea.jj.JujutsuRepository
 import `in`.kkkev.jjidea.jj.LogEntry
 import `in`.kkkev.jjidea.jj.Tag
-import `in`.kkkev.jjidea.ui.common.JujutsuColors
 import `in`.kkkev.jjidea.ui.common.JujutsuIcons
 import `in`.kkkev.jjidea.ui.components.FragmentLayout
 import `in`.kkkev.jjidea.ui.components.FragmentRecordingCanvas.Fragment
@@ -111,26 +110,22 @@ class CappedDecorationsTest {
         }
 
         @Test
-        fun `overflow chip shows the tracked bookmark glyph when every hidden bookmark is tracked (jj-idea-lm3o)`() {
-            // Plain (local) bookmarks are always "tracked" by the same test appendBookmarkChip uses.
+        fun `overflow chip shows the local bookmark glyph when hidden bookmarks include local ones (jj-idea-lm3o)`() {
             val bookmarks = (1..30).map { Bookmark("bookmark-$it") }
             val result = cap(entry(bookmarks), 100.0)
 
             val overflowIcon = icons(result).last()
-            overflowIcon.icon.icon shouldBe JujutsuIcons::BookmarkTracked
-            overflowIcon.icon.fillColor shouldBe JujutsuColors.BOOKMARK
+            overflowIcon.icon.icon shouldBe JujutsuIcons::LabelLocal
         }
 
         @Test
-        fun `overflow chip shows the plain bookmark glyph when not every hidden bookmark is tracked`() {
-            val bookmarks = (1..29).map { Bookmark("bookmark-$it") } +
-                Bookmark("bookmark-30@origin", tracked = false)
+        fun `overflow chip shows the remote bookmark glyph when only remote bookmarks are hidden`() {
+            val bookmarks = (1..30).map { Bookmark("bookmark-$it@origin", tracked = false) }
             val result = cap(entry(bookmarks), 100.0)
 
             result.hidden.shouldNotBeEmpty()
             val overflowIcon = icons(result).last()
-            overflowIcon.icon.icon shouldBe JujutsuIcons::Bookmark
-            overflowIcon.icon.fillColor shouldBe JujutsuColors.BOOKMARK
+            overflowIcon.icon.icon shouldBe JujutsuIcons::LabelRemote
         }
 
         @Test
@@ -140,8 +135,7 @@ class CappedDecorationsTest {
 
             result.hidden.shouldNotBeEmpty()
             val overflowIcon = icons(result).last()
-            overflowIcon.icon.icon shouldBe JujutsuIcons::Tag
-            overflowIcon.icon.fillColor shouldBe JujutsuColors.TAG
+            overflowIcon.icon.icon shouldBe JujutsuIcons::LabelTag
         }
 
         @Test
@@ -151,8 +145,7 @@ class CappedDecorationsTest {
             val result = cap(entry(bookmarks, tags), 100.0)
 
             val overflowIcon = icons(result).last()
-            overflowIcon.icon.icon shouldBe JujutsuIcons::BookmarkTracked
-            overflowIcon.icon.fillColor shouldBe JujutsuColors.BOOKMARK
+            overflowIcon.icon.icon shouldBe JujutsuIcons::LabelLocal
         }
 
         @Test

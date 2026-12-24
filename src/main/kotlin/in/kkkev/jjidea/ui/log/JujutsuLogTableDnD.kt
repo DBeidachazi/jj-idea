@@ -2,7 +2,6 @@ package `in`.kkkev.jjidea.ui.log
 
 import com.intellij.icons.AllIcons
 import com.intellij.ide.dnd.DnDAction
-import com.intellij.ide.dnd.DnDDragStartBean
 import com.intellij.ide.dnd.DnDEvent
 import com.intellij.ide.dnd.DnDImage
 import com.intellij.ide.dnd.DnDSupport
@@ -111,22 +110,10 @@ internal fun JujutsuLogTable.installDragAndDrop(parent: Disposable) {
         savedGraphNodes = null
     }
 
+    // Register as drop target only (e.g. external drags from Working Copy or Bookmarks panel).
+    // Starting DnD from the log table itself is intentionally disabled so left-click dragging
+    // anywhere in the table always performs uninterrupted multi-row selection.
     DnDSupport.createBuilder(this)
-        .setBeanProvider { info ->
-            // jj-idea-rozx: the invisible header resizes/reorders columns via gestures on this same
-            // table body, so don't also start a commit drag once it's claimed one (draggedColumn
-            // alone isn't enough - it's set on every header press, not just an actual drag).
-            if (tableHeader.resizingColumn != null || tableHeader.draggedDistance != 0) {
-                return@setBeanProvider null
-            }
-            if (!canStartDnDAt(info.point)) {
-                return@setBeanProvider null
-            }
-            val payload = dragPayloadAt(info.point) ?: return@setBeanProvider null
-            hysteresis.reset()
-            DnDDragStartBean(payload)
-        }
-        .setImageProvider { info -> dragPayloadAt(info.point)?.let { dragImage(it) } }
         .setTargetChecker { event ->
             event.hideHighlighter()
             when (

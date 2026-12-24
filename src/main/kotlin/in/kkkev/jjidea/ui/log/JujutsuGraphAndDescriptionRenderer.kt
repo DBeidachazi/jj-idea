@@ -248,7 +248,7 @@ class JujutsuGraphAndDescriptionRenderer(
             val fg = if (isSelected) table.selectionForeground else table.foreground
             val columnWidth = table.columnModel.getColumn(column).width
             val frc = table.getFontMetrics(table.font).fontRenderContext
-            val textStart = textStartX()
+            val textStart = textStartX(columnWidth)
             val laidOut = LaidOutCell.forRow(
                 entry,
                 columnWidth,
@@ -269,7 +269,7 @@ class JujutsuGraphAndDescriptionRenderer(
             textPanel.configure(
                 leftCanvas = FragmentRecordingCanvas(laidOut.leftFragments.underlining(underlineTarget)),
                 rightCanvas = FragmentRecordingCanvas(laidOut.rightFragments.underlining(underlineTarget)),
-                cellWidth = columnWidth - textStart,
+                cellWidth = (columnWidth - textStart).coerceAtLeast(0),
                 background = background,
                 rightHighlightTarget = hovered.takeIf { hoveredCue == HoverCue.REF_BACKGROUND }
             )
@@ -286,16 +286,21 @@ class JujutsuGraphAndDescriptionRenderer(
         private fun effectiveRowHeight(): Int =
             height.takeIf { it > 0 } ?: table.rowHeight.takeIf { it > 0 } ?: DEFAULT_ROW_HEIGHT
 
-        private fun textStartX(): Int {
+        private fun textStartX(
+            columnWidth: Int = width.takeIf { it > 0 } ?: table.columnModel.getColumn(column).width
+        ): Int {
             val graphNode = this.graphNode ?: return HORIZONTAL_PADDING.get()
             val model = table.model as? JujutsuLogTableModel
-                ?: return HORIZONTAL_PADDING.get() + (graphNode.lane + 1) * LANE_WIDTH.get()
-            return graphTextStartX(row, model, graphNodes, edgeIndex(model), effectiveRowHeight())
+            if (model == null) {
+                val raw = HORIZONTAL_PADDING.get() + (graphNode.lane + 1) * LANE_WIDTH.get()
+                return capGraphTextStartX(raw, columnWidth)
+            }
+            return graphTextStartX(row, model, graphNodes, edgeIndex(model), effectiveRowHeight(), columnWidth)
         }
 
         override fun doLayout() {
-            val x = textStartX()
-            textPanel.setBounds(x, 0, width - x, height)
+            val x = textStartX(width)
+            textPanel.setBounds(x, 0, (width - x).coerceAtLeast(0), height)
         }
 
         override fun paintComponent(g: Graphics) {
@@ -332,7 +337,7 @@ class JujutsuGraphAndDescriptionRenderer(
             val gPaint = g2d.create() as Graphics2D
             try {
                 gPaint.translate(startX, 0)
-                val textStart = textStartX()
+                val textStart = textStartX(width)
                 gPaint.clipRect(0, 0, (textStart - startX).coerceAtLeast(0), height)
                 IdeaGraphPainting.paint(
                     gPaint,

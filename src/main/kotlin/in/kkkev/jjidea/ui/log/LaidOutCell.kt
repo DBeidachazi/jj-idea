@@ -107,7 +107,8 @@ internal class LaidOutCell(
                 }
             }
             val decorations = if (columnManager.showDecorations && !entry.pending) {
-                cappedDecorations(entry, fg, columnWidth * DECORATION_WIDTH_FRACTION, font, frc, linkifier)
+                val textWidth = (columnWidth - textStartX).coerceAtLeast(0)
+                cappedDecorations(entry, fg, textWidth * DECORATION_WIDTH_FRACTION, font, frc, linkifier)
             } else {
                 CappedDecorations(FragmentRecordingCanvas(), emptyList())
             }

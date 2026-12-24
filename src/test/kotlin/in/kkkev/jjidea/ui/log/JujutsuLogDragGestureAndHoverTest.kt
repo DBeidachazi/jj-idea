@@ -19,39 +19,41 @@ import java.awt.event.MouseEvent
 
 class JujutsuLogDragGestureModeTest {
     @Test
-    fun `dragging an unselected plain row starts range selection`() {
+    fun `dragging anywhere on the log table always selects rather than starting DnD`() {
         resolveDragGestureMode(
             wasRowSelectedOnPress = false,
             isChipTarget = false,
             isExtendOrToggleModifier = false
         ) shouldBe DragGestureMode.SELECTION
-    }
 
-    @Test
-    fun `dragging an already selected row starts commit DnD`() {
         resolveDragGestureMode(
             wasRowSelectedOnPress = true,
             isChipTarget = false,
             isExtendOrToggleModifier = false
-        ) shouldBe DragGestureMode.DND
-    }
+        ) shouldBe DragGestureMode.SELECTION
 
-    @Test
-    fun `dragging a ref chip starts DnD even when row is unselected`() {
         resolveDragGestureMode(
             wasRowSelectedOnPress = false,
             isChipTarget = true,
             isExtendOrToggleModifier = false
-        ) shouldBe DragGestureMode.DND
+        ) shouldBe DragGestureMode.SELECTION
+
+        resolveDragGestureMode(
+            wasRowSelectedOnPress = true,
+            isChipTarget = true,
+            isExtendOrToggleModifier = true
+        ) shouldBe DragGestureMode.SELECTION
     }
 
     @Test
-    fun `holding extend or toggle modifier starts selection even on selected row`() {
-        resolveDragGestureMode(
-            wasRowSelectedOnPress = true,
-            isChipTarget = false,
-            isExtendOrToggleModifier = true
-        ) shouldBe DragGestureMode.SELECTION
+    fun `capGraphTextStartX never pushes commit text off screen on wide or HiDPI graphs`() {
+        val capped = capGraphTextStartX(rawStartX = 1200, columnWidth = 500)
+        (500 - capped >= 180) shouldBe true
+
+        val narrowCapped = capGraphTextStartX(rawStartX = 400, columnWidth = 200)
+        (200 - narrowCapped >= 100) shouldBe true
+
+        capGraphTextStartX(rawStartX = 48, columnWidth = 500) shouldBe 48
     }
 }
 
@@ -112,5 +114,36 @@ class JujutsuLogTableHoverCleanupTest {
         table.showHorizontalLines shouldBe false
         table.showVerticalLines shouldBe false
         table.intercellSpacing shouldBe Dimension(0, 0)
+        table.canStartDnDAt(java.awt.Point(20, 10)) shouldBe false
+    }
+
+    @Test
+    fun `graphTextStartX uses per-row lane width instead of global max across distant rows`() {
+        val table = JujutsuLogTable(project.get())
+        Disposer.register(project.get(), table)
+        val narrowEntry = LogEntry(
+            repo = repo,
+            id = ChangeId("aaaaaaaa", "aaaa", null),
+            commitId = CommitId("commit-a"),
+            underlyingDescription = "narrow row"
+        )
+        val wideEntry = LogEntry(
+            repo = repo,
+            id = ChangeId("bbbbbbbb", "bbbb", null),
+            commitId = CommitId("commit-b"),
+            underlyingDescription = "wide row far away"
+        )
+        table.setEntries(listOf(narrowEntry, wideEntry))
+        val nodes = mapOf(
+            narrowEntry.key to GraphNode(lane = 0),
+            wideEntry.key to GraphNode(lane = 35)
+        )
+        val index = GraphEdgeIndex.build(table.logModel.getFilteredEntries(), nodes)
+
+        val narrowStart = graphTextStartX(0, table.logModel, nodes, index, rowHeight = 25, columnWidth = 500)
+        val wideStart = graphTextStartX(1, table.logModel, nodes, index, rowHeight = 25, columnWidth = 500)
+
+        (narrowStart < 60) shouldBe true
+        (500 - wideStart >= 180) shouldBe true
     }
 }
